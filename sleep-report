@@ -1,0 +1,1312 @@
+#!/usr/bin/env python3
+"""sleep-report: what did this Mac do while it was supposed to be asleep?
+
+Reads (no root needed):
+  pmset -g log        sleep/wake/dark-wake events, wake requests, assertions (~7 days)
+  unified log         powerd lid open/close state (to catch "lid closed, never slept")
+  powerlog database   per-process CPU and network (coverage is patchy: ~1-3 days)
+  pmset -g custom / sched / assertions   settings and current state
+"""
+
+import argparse
+import bisect
+import collections
+import concurrent.futures
+import datetime as dt
+import gzip
+import json
+import os
+import re
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+CACHE = os.path.expanduser("~/Library/Caches/sleep-report")
+POWERLOG_DIR = "/private/var/db/powerlog/Library/BatteryLife"
+NOW = time.time()
+
+# ----------------------------------------------------------------- formatting
+
+
+def fmt_dur(s):
+    s = int(round(max(s, 0)))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s" if s < 600 else f"{s // 60}m"
+    h, m = divmod(s // 60, 60)
+    if h < 24:
+        return f"{h}h{m:02d}m"
+    d, h = divmod(h, 24)
+    return f"{d}d{h:02d}h"
+
+
+def lt(ts):
+    return dt.datetime.fromtimestamp(ts)
+
+
+def fmt_t(ts, secs=False, day=True):
+    d = lt(ts)
+    f = ("%a %m/%d " if day else "") + ("%H:%M:%S" if secs else "%H:%M")
+    return d.strftime(f)
+
+
+def fmt_bytes(b):
+    if b < 1024 * 1024:
+        return f"{b / 1024:.0f} KB"
+    if b < 1024**3:
+        return f"{b / 1048576:.1f} MB"
+    return f"{b / 1024**3:.2f} GB"
+
+
+def pct(a, b):
+    return f"{100 * a / b:.0f}%" if b > 0 else "–"
+
+
+def warn(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------- pmset parse
+
+LINE_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [-+]\d{4}) (.*?)\s*\t(.*)$")
+SLEEP_RE = re.compile(r"Entering (Sleep|DarkWake) state due to '([^']*)'")
+WAKE_RE = re.compile(r"from (.+?) \[[^\]]*\] : due to (.*?)(?: Using |$)")
+SECS_RE = re.compile(r"(\d+) secs")
+# require the closing ")" -- assertion summary lines get truncated mid-number
+CHARGE_RE = re.compile(r"Using (AC|BATT|Batt)\s*\(Charge:\s*(\d+)%?\)")
+ASSERT_RE = re.compile(
+    r'^PID (\d+)\((.*?)\) (\w+) (\w+)\s+(?:"(.*?)"\s+)?(\d+):(\d\d):(\d\d)'
+)
+REQ_RE = re.compile(
+    r'\[(\*?)process=(\S+) request=(\S+) deltaSecs=(\d+) wakeAt=(\S+ \S+)(?: info="([^"]*)")?\]'
+)
+
+
+@dataclass
+class Assertion:
+    t: float
+    pid: int
+    proc: str
+    action: str
+    atype: str
+    name: str
+    held: int  # seconds, as reported on this line
+
+
+@dataclass
+class Trans:
+    t: float
+    state: str  # ASLEEP / DARK / AWAKE
+    kind: str  # sleep / to_dark / darkwake / wake / fullwake
+    reason: str
+    depth: str = ""
+
+
+@dataclass
+class PM:
+    first: float = None
+    last: float = None
+    trans: list = field(default_factory=list)
+    requests: list = field(default_factory=list)  # (t, armed-entry dict)
+    asserts: list = field(default_factory=list)
+    display: list = field(default_factory=list)  # (t, on)
+    battery: list = field(default_factory=list)  # (t, src, pct)
+    lid: list = field(default_factory=list)  # (t, closed) inferred from pmset
+
+
+def parse_ts(s):
+    return dt.datetime.strptime(s, "%Y-%m-%d %H:%M:%S %z").timestamp()
+
+
+def load_pmset():
+    out = subprocess.run(
+        ["pmset", "-g", "log"], capture_output=True, text=True, errors="replace"
+    ).stdout
+    pm = PM()
+    for line in out.splitlines():
+        m = LINE_RE.match(line)
+        if not m:
+            continue
+        t = parse_ts(m.group(1))
+        dom = m.group(2).strip()
+        msg = m.group(3).split("\t")[0].strip()
+        if pm.first is None:
+            pm.first = t
+        pm.last = t
+        c = CHARGE_RE.search(msg)
+        if c:
+            pm.battery.append((t, "AC" if c.group(1) == "AC" else "Battery", int(c.group(2))))
+
+        if dom == "Sleep":
+            s = SLEEP_RE.search(msg)
+            if s:
+                state = "ASLEEP" if s.group(1) == "Sleep" else "DARK"
+                kind = "sleep" if state == "ASLEEP" else "to_dark"
+                pm.trans.append(Trans(t, state, kind, s.group(2)))
+                if s.group(2) == "Clamshell Sleep":
+                    pm.lid.append((t - 0.5, True))
+        elif dom == "DarkWake":
+            w = WAKE_RE.search(msg)
+            if w:
+                pm.trans.append(Trans(t, "DARK", "darkwake", w.group(2).strip(), w.group(1)))
+        elif dom == "Wake":
+            w = WAKE_RE.search(msg)
+            if w:
+                kind = "fullwake" if msg.startswith("DarkWake to FullWake") else "wake"
+                reason = w.group(2).strip()
+                pm.trans.append(Trans(t, "AWAKE", kind, reason, w.group(1)))
+                if re.search(r"\blid\b", reason):
+                    pm.lid.append((t, False))
+        elif dom == "Wake Requests":
+            for r in REQ_RE.finditer(msg):
+                if r.group(1) == "*":
+                    pm.requests.append(
+                        (t, dict(process=r.group(2), request=r.group(3),
+                                 wakeAt=r.group(5), info=r.group(6) or ""))
+                    )
+        elif dom == "Assertions":
+            a = ASSERT_RE.match(msg)
+            if a:
+                held = int(a.group(6)) * 3600 + int(a.group(7)) * 60 + int(a.group(8))
+                pm.asserts.append(
+                    Assertion(t, int(a.group(1)), a.group(2), a.group(3), a.group(4),
+                              a.group(5) or "", held)
+                )
+                if a.group(5) == "com.apple.powermanagement.lidopen" and a.group(3) == "Created":
+                    pm.lid.append((t, False))
+        elif dom == "Notification":
+            if msg.startswith("Display is turned on"):
+                pm.display.append((t, True))
+            elif msg.startswith("Display is turned off"):
+                pm.display.append((t, False))
+    pm.trans.sort(key=lambda x: x.t)
+    return pm
+
+
+# ------------------------------------------------------- unified log (lid)
+
+LID_PRED = (
+    'process == "powerd" AND (eventMessage BEGINSWITH "ClamshellState. Closed" '
+    'OR eventMessage BEGINSWITH "EvaluateClamshell")'
+)
+
+
+def _lid_day(day, now):
+    """Return [(t, 'lid'|'desk', bool)] for one local calendar day.
+
+    Cache file holds {"upto": ts, "rows": [...]}; finished days are read as-is,
+    today is topped up from "upto" so repeat runs only scan the last few minutes.
+    """
+    start = dt.datetime.combine(day, dt.time())
+    end = start + dt.timedelta(days=1)
+    complete = end.timestamp() < now
+    path = os.path.join(CACHE, f"lid-{day.isoformat()}.json")
+    cached, upto = [], start.timestamp()
+    try:
+        with open(path) as f:
+            j = json.load(f)
+        cached = [tuple(x) for x in j["rows"]]
+        upto = j["upto"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if upto >= end.timestamp() - 1:
+        return cached
+    q_start = dt.datetime.fromtimestamp(max(upto - 60, start.timestamp()))
+    q_end = end if complete else dt.datetime.fromtimestamp(now)
+    p = subprocess.run(
+        ["/usr/bin/log", "show", "--style", "ndjson",
+         "--start", q_start.strftime("%Y-%m-%d %H:%M:%S"),
+         "--end", q_end.strftime("%Y-%m-%d %H:%M:%S"),
+         "--predicate", LID_PRED],
+        capture_output=True, text=True, errors="replace",
+    )
+    rows = []
+    for line in p.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        msg = j.get("eventMessage", "")
+        try:
+            t = dt.datetime.strptime(j["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+        except (KeyError, ValueError):
+            continue
+        m = re.match(r"ClamshellState\. Closed : (\d)", msg)
+        if m:
+            rows.append((t, "lid", m.group(1) == "1"))
+            continue
+        m = re.search(r"DesktopMode with AC: (\d)", msg)
+        if m:
+            rows.append((t, "desk", m.group(1) == "1"))
+    rows = sorted(set(cached) | set(rows))
+    if p.returncode == 0:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            json.dump({"upto": q_end.timestamp(), "rows": rows}, f)
+        os.replace(path + ".tmp", path)
+    return rows
+
+
+def load_lid(t0, t1):
+    d0, d1 = lt(t0).date(), lt(t1).date()
+    days = [d0 + dt.timedelta(days=i) for i in range((d1 - d0).days + 1)]
+    uncached = [d for d in days
+                if not os.path.exists(os.path.join(CACHE, f"lid-{d.isoformat()}.json"))]
+    if uncached:
+        warn(f"reading lid events from the unified log for {len(uncached)} days "
+             f"(cached after the first run)…")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        parts = list(ex.map(lambda d: _lid_day(d, NOW), days))
+    rows = sorted(r for part in parts for r in part)
+    return rows
+
+
+# ------------------------------------------------------------- segments
+
+
+@dataclass
+class Seg:
+    start: float
+    end: float
+    state: str  # ASLEEP / DARK / AWAKE_OPEN / AWAKE_CLOSED / AWAKE_DESK / AWAKE_UNK
+    kind: str
+    reason: str
+    depth: str = ""
+
+    @property
+    def dur(self):
+        return self.end - self.start
+
+    @property
+    def awake(self):
+        return self.state.startswith("AWAKE")
+
+
+class Series:
+    """Step function of (t, value); value_at(t) = last value at or before t."""
+
+    def __init__(self, pts):
+        pts = sorted(pts)
+        self.t = [p[0] for p in pts]
+        self.v = [p[1] for p in pts]
+
+    def at(self, t):
+        i = bisect.bisect_right(self.t, t) - 1
+        return self.v[i] if i >= 0 else None
+
+    def changes(self, a, b):
+        i = bisect.bisect_right(self.t, a)
+        j = bisect.bisect_left(self.t, b)
+        return list(zip(self.t[i:j], self.v[i:j]))
+
+
+def build_segments(pm, lid_rows):
+    lid_pts = list(pm.lid) + [(t, v) for t, k, v in lid_rows if k == "lid"]
+    lid = Series(lid_pts)
+    # keep only real transitions so changes() is cheap
+    dedup, last = [], None
+    for t, v in zip(lid.t, lid.v):
+        if v != last:
+            dedup.append((t, v))
+            last = v
+    lid = Series(dedup)
+    desk = Series([(t, v) for t, k, v in lid_rows if k == "desk"])
+
+    segs = []
+    tr = pm.trans
+    for i, x in enumerate(tr):
+        end = tr[i + 1].t if i + 1 < len(tr) else max(NOW, x.t)
+        if end <= x.t:
+            continue
+        if x.state != "AWAKE":
+            segs.append(Seg(x.t, end, x.state, x.kind, x.reason, x.depth))
+            continue
+        # split awake time by lid state
+        cuts = [(x.t, lid.at(x.t))] + lid.changes(x.t, end)
+        for k, (ct, closed) in enumerate(cuts):
+            cend = cuts[k + 1][0] if k + 1 < len(cuts) else end
+            if cend <= ct:
+                continue
+            if closed is None:
+                st = "AWAKE_UNK"
+            elif closed:
+                st = "AWAKE_DESK" if desk.at(ct) else "AWAKE_CLOSED"
+            else:
+                st = "AWAKE_OPEN"
+            if k == 0:
+                segs.append(Seg(ct, cend, st, x.kind, x.reason, x.depth))
+            else:
+                segs.append(Seg(ct, cend, st, "lid", "lid closed" if closed else "lid opened"))
+    return segs, lid
+
+
+def is_user(seg):
+    if seg.state in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"):
+        if seg.reason.startswith("Notification") and seg.dur < 120:
+            return False
+        return True
+    return False
+
+
+# ------------------------------------------------------------ friendly labels
+
+PCI_VENDORS = {"1b73": "Fresco Logic", "1b21": "ASMedia", "8086": "Intel",
+               "1912": "Renesas", "1106": "VIA", "14e4": "Broadcom", "106b": "Apple"}
+
+
+def wake_cause(reason):
+    r = reason
+    if re.search(r"\blid\b", r):
+        return "lid opened"
+    if "USB-C_plug" in r or "AC_plug" in r or "acattach" in r.lower():
+        return "power/USB-C plugged in"
+    if re.search(r"pwrbtn|power ?button", r, re.I):
+        return "power button"
+    if "rtc/Maintenance" in r:
+        return "Power Nap maintenance"
+    if "rtc/SleepService" in r:
+        return "scheduled timer"
+    if re.search(r"\brtc\b", r):
+        return "scheduled wake (rtc)"
+    if re.search(r"blue|\bBT\b", r, re.I):
+        return "Bluetooth"
+    if re.search(r"wlan|ARPT|wifi|\bnetwork\b", r, re.I):
+        return "network"
+    if re.search(r"HID|multi-touch|keyboard|trackpad", r, re.I):
+        return "keyboard/trackpad"
+    m = re.search(r"(ATC\d)\S*\s+pci([0-9a-f]{4}),([0-9a-f]{4})", r)
+    if m:
+        v = PCI_VENDORS.get(m.group(2), "PCI")
+        return f"USB device via {m.group(1)} ({v} {m.group(2)}:{m.group(3)})"
+    if r.startswith("Notification"):
+        return "notification"
+    if "UserActivity" in r:
+        return "user-activity assertion"
+    return r[:60]
+
+
+def sleep_cause(reason):
+    if reason == "Clamshell Sleep":
+        return "lid closed"
+    if reason == "Idle Sleep":
+        return "idle timer"
+    m = re.match(r"Software Sleep pid=(\d+)", reason)
+    if m:
+        return f"sleep command (pid {m.group(1)})"
+    if "Power Button" in reason:
+        return "power button"
+    return reason
+
+
+def requester(entry):
+    info = entry["info"]
+    if info:
+        info = re.sub(r"^com\.apple\.dasd:\d+:", "", info)
+        info = re.sub(r"^com\.apple\.alarm\.user-invisible-", "", info)
+        info = re.sub(r",\d+$", "", info)
+        return re.sub(r"^com\.apple\.", "", info)
+    return f"{entry['process']} ({entry['request']})"
+
+
+def norm_name(a):
+    n = a.name or ""
+    m = re.search(r"product:(.+?) eventType", n)
+    if m:
+        return f'HID input from "{m.group(1)}"'
+    if "iohideventsystem.queue.tickle" in n:
+        m = re.search(r"service:(\S+)", n)
+        return f"HID input ({m.group(1) if m else '?'})"
+    if re.match(r"com\.apple\.audio\.context\d+\.", n):
+        return "audio stream"
+    m = re.match(r"com\.apple\.audio\.(.+?)\.context\.", n)
+    if m:
+        dev = m.group(1)
+        parts = dev.split(":")
+        if len(parts) >= 3:
+            dev = parts[2]
+        dev = re.sub(r"-[0-9A-F]{8}-[0-9A-F-]{27}$", "", dev)
+        return f"audio → {dev}"
+    m = re.match(r"app<(.+?)>", n)
+    if m:
+        return app_name(m.group(1))
+    m = re.match(r"osservice<(?:com\.apple\.)?([^(>]+)", n)
+    if m:
+        return m.group(1)
+    n = re.sub(r"^DASActivity:\d+:", "", n)
+    n = re.sub(r"NSURLSessionTask [0-9A-F-]{36}( \(PowerNap\))?", "network transfer", n)
+    n = re.sub(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", "…", n)
+    n = re.sub(r"^com\.apple\.", "", n)
+    return n[:58]
+
+
+BLOCKER_TYPES = {
+    "UserIsActive": "user activity",
+    "PreventUserIdleSystemSleep": "blocks idle sleep",
+    "NoIdleSleepAssertion": "blocks idle sleep",
+    "PreventSystemSleep": "blocks ALL sleep",
+    "NoDisplaySleepAssertion": "keeps display on",
+    "PreventUserIdleDisplaySleep": "keeps display on",
+}
+BG_TYPES = {"BackgroundTask", "ApplePushServiceTask", "SystemIsActive", "MaintenanceWake"}
+START_ACTIONS = {"Created", "TurnedOn"}
+END_ACTIONS = {"Released", "TimedOut", "TurnedOff", "CapExpired", "ClientDied"}
+
+APP_NAMES = {
+    "com.anthropic.claudefordesktop": "Claude", "org.mozilla.firefox": "Firefox",
+    "com.googlecode.iterm2": "iTerm2", "com.utmapp.UTM": "UTM",
+    "com.getdropbox.dropbox": "Dropbox", "com.apple.WindowServer": "WindowServer",
+    "com.apple.kernel_task": "kernel_task", "com.apple.Safari": "Safari",
+}
+
+
+def app_name(raw):
+    if not raw:
+        return "?"
+    m = re.match(r"^application\.(.+?)\.\d+\.\d+$", raw)
+    b = m.group(1) if m else raw
+    if b in APP_NAMES:
+        return APP_NAMES[b]
+    if b.startswith("com.apple."):
+        return b[len("com.apple."):]
+    return b
+
+
+# ---------------------------------------------------------------- powerlog
+
+
+def powerlog_dbs():
+    files = []
+    cur = os.path.join(POWERLOG_DIR, "CurrentPowerlog.PLSQL")
+    if os.access(cur, os.R_OK):
+        files.append(cur)
+    arch = os.path.join(POWERLOG_DIR, "Archives")
+    try:
+        names = sorted(os.listdir(arch))
+    except OSError:
+        names = []
+    for n in names:
+        p = os.path.join(arch, n)
+        if n.endswith(".PLSQL"):
+            files.append(p)
+        elif n.endswith(".PLSQL.gz"):
+            dst = os.path.join(CACHE, "powerlog", n[:-3])
+            if not os.path.exists(dst):
+                try:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    with gzip.open(p) as src, open(dst + ".tmp", "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    os.replace(dst + ".tmp", dst)
+                except OSError:
+                    continue
+            files.append(dst)
+    return files
+
+
+def powerlog_query(t0, t1):
+    """Return (cpu_rows, net_rows, covered_intervals). Rows are de-duplicated."""
+    cpu, net, cover = {}, {}, set()
+    for f in powerlog_dbs():
+        try:
+            con = sqlite3.connect(f"file:{f}?immutable=1", uri=True)
+            con.execute("select 1")
+        except sqlite3.Error:
+            continue
+        try:
+            for ts, te, name, cpu_t in con.execute(
+                "select timestamp, timestampEnd, coalesce(LaunchdName, BundleId), cpu_time "
+                "from PLCoalitionAgent_EventInterval_CoalitionInterval "
+                "where timestamp < ? and timestampEnd > ?", (t1, t0)):
+                if te is None:
+                    continue
+                cpu[(ts, te, name)] = cpu_t or 0
+                cover.add((ts, te))
+        except sqlite3.Error:
+            pass
+        try:
+            for ts, te, name, wi, wo, di, do in con.execute(
+                "select timestamp, timestampEnd, coalesce(BundleName, ProcessName), "
+                "WifiIn, WifiOut, WiredIn, WiredOut "
+                "from PLProcessNetworkAgent_EventInterval_UsageDiff "
+                "where timestamp < ? and timestampEnd > ?", (t1, t0)):
+                if te is None:
+                    continue
+                net[(ts, te, name)] = ((wi or 0) + (di or 0), (wo or 0) + (do or 0))
+        except sqlite3.Error:
+            pass
+        con.close()
+    return cpu, net, cover
+
+
+def covered_secs(intervals, a, b):
+    tot, cur_s, cur_e = 0, None, None
+    for s, e in sorted((max(s, a), min(e, b)) for s, e in intervals):
+        if e <= s:
+            continue
+        if cur_e is None or s > cur_e:
+            if cur_e is not None:
+                tot += cur_e - cur_s
+            cur_s, cur_e = s, e
+        else:
+            cur_e = max(cur_e, e)
+    if cur_e is not None:
+        tot += cur_e - cur_s
+    return tot
+
+
+# ------------------------------------------------------------------- model
+
+
+@dataclass
+class Span:
+    start: float
+    end: float
+    began: str
+    ended: str
+    is_session: bool = True
+
+
+class Model:
+    def __init__(self, pm, segs, lid, lid_ok):
+        self.pm = pm
+        self.segs = segs
+        self.lid = lid
+        self.lid_ok = lid_ok
+        self.seg_starts = [s.start for s in segs]
+        self.assert_t = [a.t for a in pm.asserts]
+        self.req_t = [r[0] for r in pm.requests]
+        self.batt_t = [x[0] for x in pm.battery]
+
+    def segs_in(self, a, b):
+        i = max(bisect.bisect_right(self.seg_starts, a) - 1, 0)
+        out = []
+        for s in self.segs[i:]:
+            if s.start >= b:
+                break
+            if s.end <= a:
+                continue
+            out.append(Seg(max(s.start, a), min(s.end, b), s.state, s.kind, s.reason, s.depth))
+        return out
+
+    def asserts_in(self, a, b):
+        i = bisect.bisect_left(self.assert_t, a)
+        j = bisect.bisect_right(self.assert_t, b)
+        return self.pm.asserts[i:j]
+
+    def armed_before(self, t):
+        i = bisect.bisect_right(self.req_t, t) - 1
+        return self.pm.requests[i][1] if i >= 0 and t - self.req_t[i] < 86400 else None
+
+    def awake_fraction(self, a, b):
+        if b <= a:
+            return 0.0
+        return sum(s.dur for s in self.segs_in(a, b) if s.awake) / (b - a)
+
+    def sessions(self):
+        out, cur, first_sleep = [], None, None
+
+        def close(ended):
+            if (first_sleep is None or
+                    first_sleep.start - cur.start > 0.9 * (cur.end - cur.start)):
+                if cur.began == "lid closed":
+                    cur.began = "lid closed — did not sleep"
+            elif cur.began == "lid closed":
+                gap = first_sleep.start - cur.start
+                cur.began = (sleep_cause(first_sleep.reason) if gap < 120 else
+                             f"lid closed — stayed awake {fmt_dur(gap)} before sleeping")
+            cur.ended = ended
+            out.append(cur)
+
+        for s in self.segs:
+            if is_user(s):
+                if cur:
+                    close(self.end_label(s))
+                    cur = None
+                continue
+            if cur is None:
+                first_sleep = None
+                if s.kind in ("sleep", "to_dark"):
+                    began = sleep_cause(s.reason)
+                elif s.state == "AWAKE_CLOSED":
+                    began = "lid closed"
+                else:
+                    began = sleep_cause(s.reason) if s.reason else "?"
+                cur = Span(s.start, s.end, began, "")
+            if first_sleep is None and s.kind == "sleep":
+                first_sleep = s
+            cur.end = s.end
+        if cur:
+            close("ongoing" if cur.end >= NOW - 60 else "end of log")
+        return [x for x in out if x.end - x.start >= 60]
+
+    def end_label(self, seg):
+        if seg.kind == "lid" or any(not closed for _, closed in
+                                    self.lid.changes(seg.start - 5, seg.start + 5)):
+            return "lid opened"
+        if seg.kind in ("wake", "fullwake"):
+            return wake_cause(seg.reason)
+        return seg.reason or "?"
+
+
+@dataclass
+class Stats:
+    span: Span
+    secs: dict
+    darkwakes: list  # (Seg, cause, requester)
+    display_cycles: int
+    display_period: float
+    display_trigger: collections.Counter
+    dmgrace: bool
+    batt0: tuple
+    batt1: tuple
+    depths: collections.Counter
+    long_dark: list  # (Seg, [names])
+
+    @property
+    def dur(self):
+        return self.span.end - self.span.start
+
+    @property
+    def closed_awake(self):
+        return self.secs.get("AWAKE_CLOSED", 0)
+
+    @property
+    def asleep(self):
+        return self.secs.get("ASLEEP", 0)
+
+    @property
+    def user(self):
+        return sum(self.secs.get(k, 0) for k in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"))
+
+    @property
+    def never_slept(self):
+        return self.closed_awake > 0 and self.asleep < 60 and self.user == 0
+
+    @property
+    def dark(self):
+        return self.secs.get("DARK", 0)
+
+
+def compute(model, span):
+    a, b = span.start, span.end
+    segs = model.segs_in(a, b)
+    secs = collections.Counter()
+    for s in segs:
+        secs[s.state] += s.dur
+    dws = []
+    for s in segs:
+        if s.state == "DARK" and s.kind == "darkwake":
+            cause = wake_cause(s.reason)
+            req = None
+            if re.search(r"\brtc\b", s.reason):
+                e = model.armed_before(s.start)
+                req = requester(e) if e else None
+            dws.append((s, cause, req))
+        elif s.state == "DARK" and s.kind == "to_dark":
+            # full wake (e.g. a notification) that dropped back to dark wake, not to sleep
+            dws.append((s, f"stayed in dark wake after full wake", None))
+    # display cycling while awake with lid closed
+    closed = [s for s in segs if s.state == "AWAKE_CLOSED"]
+    ons = []
+    for t, on in model.pm.display:
+        if on and a <= t <= b and any(c.start <= t <= c.end for c in closed):
+            ons.append(t)
+    period = statistics.median([y - x for x, y in zip(ons, ons[1:])]) if len(ons) > 2 else 0
+    trig = collections.Counter()
+    asserts = model.asserts_in(a - 2, b + 2)
+    ui = [(x.t, norm_name(x)) for x in asserts
+          if x.atype == "UserIsActive" and x.action in START_ACTIONS]
+    ui_t = [t for t, _ in ui]
+    for t in ons:
+        i = bisect.bisect_left(ui_t, t - 1.5)
+        if i < len(ui) and ui[i][0] <= t + 1.5:
+            trig[ui[i][1]] += 1
+    dmgrace = any("DMGrace" in x.name for x in asserts)
+    bt = model.batt_t
+    i0 = bisect.bisect_right(bt, a + 1) - 1
+    i1 = bisect.bisect_right(bt, b + 1) - 1
+    batt = [model.pm.battery[i] for i in (i0, i1) if i >= 0]
+    depths = collections.Counter(s.depth for s in segs if s.kind in ("darkwake", "wake") and s.depth)
+    long_dark = []
+    for s, _, _ in dws:
+        if s.dur > 300:
+            long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), 3)))
+    return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
+                 batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark)
+
+
+def top_bg(asserts, n):
+    held = collections.Counter()
+    for x in asserts:
+        if x.atype in BG_TYPES and x.action in END_ACTIONS and x.proc != "powerd":
+            held[norm_name(x)] += x.held
+    return [k for k, _ in held.most_common(n)]
+
+
+def session_note(st):
+    notes = []
+    if st.never_slept:
+        notes.append("⚠ lid closed, never slept")
+    elif st.closed_awake > 600:
+        notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
+    if st.long_dark:
+        notes.append(f"⚠ {len(st.long_dark)} long dark wake" + ("s" if len(st.long_dark) > 1 else ""))
+    if st.display_cycles > 20:
+        notes.append(f"display cycled {st.display_cycles:,}×")
+    return ", ".join(notes)
+
+
+# ------------------------------------------------------------------ settings
+
+SETTING_ROWS = [
+    ("sleep", "system idle sleep, minutes (0 = never)"),
+    ("displaysleep", "display sleep, minutes"),
+    ("disksleep", "disk sleep, minutes"),
+    ("powernap", "dark wakes may run background work + network"),
+    ("womp", "wake for network access"),
+    ("tcpkeepalive", "keep network connections alive while asleep"),
+    ("networkoversleep", "network stays up during sleep"),
+    ("ttyskeepawake", "open terminal/SSH sessions block idle sleep"),
+    ("standby", "allow standby (deeper sleep) after a delay"),
+    ("hibernatemode", "3 = RAM stays powered + safety image on disk"),
+    ("lowpowermode", "Low Power Mode"),
+    ("powermode", "energy mode (0 auto/1 low/2 high)"),
+    ("Sleep On Power Button", "power button puts Mac to sleep"),
+]
+ONOFF = {"powernap", "womp", "tcpkeepalive", "networkoversleep", "ttyskeepawake",
+         "standby", "lowpowermode", "Sleep On Power Button"}
+
+
+def load_settings():
+    out = subprocess.run(["pmset", "-g", "custom"], capture_output=True, text=True).stdout
+    prof, cur = {}, None
+    for line in out.splitlines():
+        if line.rstrip().endswith(":") and not line.startswith(" "):
+            cur = "Battery" if "Battery" in line else ("AC" if "AC" in line else line.strip(": "))
+            prof[cur] = {}
+            continue
+        m = re.match(r"^\s+(.+?)\s{2,}(\S.*)$", line) or re.match(r"^\s+(\S+)\s+(\S.*)$", line)
+        if m and cur:
+            prof[cur][m.group(1).strip()] = m.group(2).strip()
+    return prof
+
+
+def render_settings(prof, bt_wakes):
+    cols = [c for c in ("AC", "Battery") if c in prof] or list(prof)
+    lines = ["Settings (pmset -g custom)"]
+    lines.append(f"  {'':<22}" + "".join(f"{c:<9}" for c in cols))
+    for key, desc in SETTING_ROWS:
+        vals = [prof[c].get(key) for c in cols]
+        if all(v is None for v in vals):
+            continue
+        shown = []
+        for v in vals:
+            if v is None:
+                shown.append("–")
+            elif key in ONOFF and v in ("0", "1"):
+                shown.append("on" if v == "1" else "off")
+            else:
+                shown.append(v)
+        flag = "← " if (key == "powernap" and "on" in shown) or (
+            key == "ttyskeepawake" and "on" in shown) else "  "
+        lines.append(f"  {key:<22}" + "".join(f"{v:<9}" for v in shown) + f"{flag}{desc}")
+    lines.append(f"  {'Bluetooth wake':<22}" + "".join(f"{'?':<9}" for _ in cols) +
+                 f"  not readable without root; Bluetooth-caused wakes in span: {bt_wakes}")
+    return lines
+
+
+def load_sched():
+    out = subprocess.run(["pmset", "-g", "sched"], capture_output=True, text=True).stdout
+    rows = []
+    for m in re.finditer(r"\[\d+\]\s+(\w+)\s+at\s+(\S+ \S+)\s+by\s+'([^']*)'", out):
+        try:
+            t = dt.datetime.strptime(m.group(2), "%m/%d/%Y %H:%M:%S").timestamp()
+        except ValueError:
+            continue
+        who = re.sub(r"^com\.apple\.alarm\.user-invisible-", "", m.group(3))
+        rows.append((t, m.group(1), re.sub(r"^com\.apple\.", "", who)))
+    return rows
+
+
+def blockers_now():
+    out = subprocess.run(["pmset", "-g"], capture_output=True, text=True).stdout
+    m = re.search(r"sleep prevented by ([^)]*)\)", out)
+    return m.group(1) if m else ""
+
+
+# ------------------------------------------------------------------- report
+
+
+def render_full(model, st, verbose=False):
+    sp = st.span
+    L = []
+    title = "Session" if sp.is_session else "Window"
+    L.append(f"{title:<9}{fmt_t(sp.start, secs=True)} → {fmt_t(sp.end, secs=True)}  ({fmt_dur(st.dur)})")
+
+    def batt(b):
+        return f"{'on AC' if b[1] == 'AC' else 'on battery'} {b[2]}%" if b else ""
+
+    L.append(f"{'Began':<9}{sp.began}" + (f" · {batt(st.batt0)}" if st.batt0 else ""))
+    L.append(f"{'Ended':<9}{sp.ended}" + (f" · {batt(st.batt1)}" if st.batt1 else ""))
+    if not model.lid_ok:
+        L.append("         (lid data unavailable: awake-with-lid-closed can't be detected)")
+    L.append("")
+
+    if st.closed_awake > 600 or st.never_slept:
+        head = ("LID CLOSED BUT NEVER SLEPT" if st.never_slept
+                else f"AWAKE {fmt_dur(st.closed_awake)} WITH THE LID CLOSED")
+        L.append(f"⚠  {head}")
+        if st.display_cycles > 20:
+            L.append(f"   Display cycled off→on {st.display_cycles:,}×, every ~{st.display_period:.0f}s.")
+        if st.display_trigger:
+            who, n = st.display_trigger.most_common(1)[0]
+            chain = f"   Each time: {who} ({n:,}×) → counted as user activity"
+            L.append(chain)
+            if st.dmgrace:
+                L.append("   → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.")
+        L.append("")
+
+    d = st.dur
+    parts = [f"asleep {fmt_dur(st.asleep)} ({pct(st.asleep, d)})",
+             f"dark wakes {fmt_dur(st.dark)} ({pct(st.dark, d)})"]
+    if st.closed_awake:
+        parts.append(f"awake, lid closed {fmt_dur(st.closed_awake)} ({pct(st.closed_awake, d)})")
+    user = st.user
+    if user:
+        parts.append(f"awake {fmt_dur(user)} ({pct(user, d)})")
+    L.append(f"{'Time':<9}" + " · ".join(parts))
+    L.append("")
+
+    # wakes
+    if not st.darkwakes:
+        L.append(f"{'Wakes':<9}none" + (" (never slept)" if st.asleep == 0 else ""))
+    else:
+        L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wakes, "
+                 f"{fmt_dur(sum(s.dur for s, _, _ in st.darkwakes))} in total")
+        groups = collections.OrderedDict()
+        for s, cause, req in st.darkwakes:
+            g = groups.setdefault(cause, [0, 0, collections.Counter(), collections.Counter()])
+            g[0] += 1
+            g[1] += s.dur
+            if req:
+                g[2][req] += 1
+            g[3][s.reason] += 1
+        L.append(f"  {'cause':<44}{'n':>4} {'time':>7}  requested by (top)")
+        for cause, (n, tsum, reqs, raws) in sorted(groups.items(), key=lambda kv: -kv[1][0]):
+            r = ", ".join(k for k, _ in reqs.most_common(2)) or (
+                "—" if cause.startswith("stayed") else "— (hardware)")
+            L.append(f"  {cause[:44]:<44}{n:>4} {fmt_dur(tsum):>7}  {r}")
+            if verbose:
+                for raw, c in raws.most_common(3):
+                    L.append(f"      raw: {raw}  ({c}×)")
+        if st.long_dark:
+            L.append("  ⚠ long dark wakes (> 5 min)")
+            for s, names in st.long_dark:
+                ran = ", ".join(names) if names else "?"
+                L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  ran: {ran}")
+    L.append("")
+
+    asserts = model.asserts_in(sp.start, sp.end)
+    # kept awake by (only matters when it was awake with the lid closed)
+    if st.closed_awake > 300:
+        closed = [s for s in model.segs_in(sp.start, sp.end) if s.state == "AWAKE_CLOSED"]
+        cnt, held, seen = collections.Counter(), collections.Counter(), set()
+        for x in asserts:
+            if x.atype not in BLOCKER_TYPES or x.proc == "powerd":
+                continue
+            if not any(c.start <= x.t <= c.end for c in closed):
+                continue
+            what = norm_name(x)
+            if not what:
+                continue
+            k = (x.proc, BLOCKER_TYPES[x.atype], what)
+            if x.action in START_ACTIONS:
+                cnt[k] += 1
+            else:  # Summary/TurnedOff/...: present, but not (re)started in span
+                seen.add(k)
+        L.append("Kept awake by (sleep blockers while awake with the lid closed)")
+        L.append(f"  {'process':<14}{'kind':<19}{'what':<40}{'starts':>7}")
+        for (proc, kind, what), n in cnt.most_common(8):
+            L.append(f"  {proc[:13]:<14}{kind:<19}{what[:39]:<40}{n:>7,}")
+        steady = sorted({f"{p}: {w}" for p, _, w in seen - set(cnt)})
+        if steady:
+            L.append("  also held (started earlier):")
+            for s in steady[:6]:
+                L.append(f"    {s[:76]}")
+            if len(steady) > 6:
+                L.append(f"    … {len(steady) - 6} more")
+        L.append("")
+
+    # background work in dark wakes
+    dark = [s for s in model.segs_in(sp.start, sp.end) if s.state == "DARK"]
+    if dark:
+        bg_n, bg_held = collections.Counter(), collections.Counter()
+        di = 0
+        for x in asserts:
+            if x.atype not in BG_TYPES or x.proc == "powerd":
+                continue
+            while di < len(dark) and dark[di].end < x.t:
+                di += 1
+            if di >= len(dark) or not (dark[di].start <= x.t <= dark[di].end):
+                continue
+            k = norm_name(x)
+            if x.action in END_ACTIONS:
+                bg_n[k] += 1
+                bg_held[k] += x.held
+        if bg_held or bg_n:
+            L.append("Background work during dark wakes (from power assertions)")
+            L.append(f"  {'task':<62}{'runs':>5} {'held':>7}")
+            for k in sorted(set(bg_n) | set(bg_held), key=lambda k: -bg_held[k])[:8]:
+                L.append(f"  {k[:61]:<62}{bg_n[k]:>5} {fmt_dur(bg_held[k]):>7}")
+            L.append("")
+
+    # powerlog
+    cpu, net, cover = powerlog_query(sp.start, sp.end)
+    cov = covered_secs(cover, sp.start, sp.end)
+    if not cpu and not net:
+        L.append("CPU / network: no powerlog data for this span (powerlog keeps only ~1–3 days, with gaps)")
+        L.append("")
+    else:
+        covtxt = f"powerlog covers {pct(cov, st.dur)} of this span"
+        frac_cache = {}
+
+        def split(ts, te, v):
+            ov = max(0.0, min(te, sp.end) - max(ts, sp.start))
+            share = v * ov / (te - ts) if te > ts else 0
+            key = (ts, te)
+            if key not in frac_cache:
+                frac_cache[key] = model.awake_fraction(max(ts, sp.start), min(te, sp.end))
+            aw = frac_cache[key]
+            return share * aw, share * (1 - aw)
+
+        c_aw, c_sl = collections.Counter(), collections.Counter()
+        for (ts, te, name), v in cpu.items():
+            x, y = split(ts, te, v)
+            n = app_name(name)
+            c_aw[n] += x
+            c_sl[n] += y
+        tot = c_aw + c_sl
+        L.append(f"CPU (minutes; {covtxt})")
+        L.append(f"  {'process':<30}{'total':>8}{'while asleep*':>15}")
+        for n, v in tot.most_common(8):
+            if v < 6:
+                break
+            L.append(f"  {n[:29]:<30}{v / 60:>8.1f}{c_sl[n] / 60:>15.1f}")
+        L.append("")
+        n_in, n_out, n_sl = collections.Counter(), collections.Counter(), collections.Counter()
+        for (ts, te, name), (bi, bo) in net.items():
+            ai, si = split(ts, te, bi)
+            ao, so = split(ts, te, bo)
+            n = app_name(name)
+            n_in[n] += ai + si
+            n_out[n] += ao + so
+            n_sl[n] += si + so
+        L.append("Network (Wi-Fi + wired)")
+        L.append(f"  {'process':<30}{'in':>10}{'out':>10}{'while asleep*':>15}")
+        for n, _ in (n_in + n_out).most_common(8):
+            if n_in[n] + n_out[n] < 100 * 1024:
+                break
+            L.append(f"  {n[:29]:<30}{fmt_bytes(n_in[n]):>10}{fmt_bytes(n_out[n]):>10}{fmt_bytes(n_sl[n]):>15}")
+        L.append("  * asleep = sleep + dark wakes; powerlog buckets are ~30 min while asleep, so approximate")
+        L.append("")
+
+    # sleep depth
+    if st.depths:
+        dep = " · ".join(f"{n}× from {k}" for k, n in st.depths.most_common())
+        other = [k for k in st.depths if k != "Deep Idle"]
+        L.append(f"{'Sleep depth':<13}{dep}")
+        L.append(f"{'':<13}standby/hibernate: " + (", ".join(other) if other else "never entered"))
+    else:
+        L.append(f"{'Sleep depth':<13}n/a (no wakes from sleep in this span)")
+    L.append("")
+
+    # scheduled wakes
+    fired = collections.Counter(req for _, _, req in st.darkwakes if req)
+    L.append("Scheduled wakes")
+    if fired:
+        for i, (who, n) in enumerate(fired.most_common(6)):
+            L.append(f"  {'fired in span:' if i == 0 else '':<16}{n:>4}× {who}")
+    else:
+        L.append(f"  {'fired in span:':<16}none")
+    sched = load_sched()
+    for i, (t, kind, who) in enumerate(sched):
+        L.append(f"  {'upcoming:' if i == 0 else '':<16}{fmt_t(t)}  {kind} — {who}")
+    if not sched:
+        L.append(f"  {'upcoming:':<16}none")
+    L.append("")
+
+    bt = sum(1 for _, c, _ in st.darkwakes if c == "Bluetooth")
+    L += render_settings(load_settings(), bt)
+    if sp.end >= NOW - 60:
+        b = blockers_now()
+        if b:
+            L.append(f"  right now: idle sleep blocked by {b} (lid close overrides these)")
+    return "\n".join(L)
+
+
+def render_summary(model, stats):
+    L = [f"{'session':<17}{'span':<14}{'dur':>7}{'asleep':>8}{'wakes':>7}"
+         f"{'awake':>8}  {'battery':<11}flags"]
+    for st in stats:
+        sp = st.span
+        span = f"{fmt_t(sp.start, day=False)}–{fmt_t(sp.end, day=False)}"
+        b = ""
+        if st.batt0 and st.batt1:
+            b = "AC" if st.batt0[1] == st.batt1[1] == "AC" else f"{st.batt0[2]}→{st.batt1[2]}%"
+        awake = st.dark + st.closed_awake
+        L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_dur(st.dur):>7}"
+                 f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_dur(awake):>8}  "
+                 f"{b:<11}{session_note(st)}")
+    L.append("")
+    tot_sl = collections.Counter()
+    for st in stats:
+        _, net, _ = powerlog_query(st.span.start, st.span.end)
+        for (ts, te, name), (bi, bo) in net.items():
+            a, b = max(ts, st.span.start), min(te, st.span.end)
+            if b <= a or te <= ts:
+                continue
+            share = (b - a) / (te - ts) * (1 - model.awake_fraction(a, b))
+            tot_sl[app_name(name)] += (bi + bo) * share
+    top = [(n, v) for n, v in tot_sl.most_common(5) if v > 1024 * 1024]
+    if top:
+        L.append("Network while asleep (approx.), all selected sessions: " +
+                 ", ".join(f"{n} {fmt_bytes(v)}" for n, v in top))
+    else:
+        L.append("Network while asleep: none over 1 MB (or no powerlog data for these spans)")
+    L.append("Run with --session N for the full report on one session.")
+    L.append("")
+    sched = load_sched()
+    L.append("Upcoming scheduled wakes: " +
+             ("; ".join(f"{fmt_t(t)} {who}" for t, _, who in sched) if sched else "none"))
+    L.append("")
+    L += render_settings(load_settings(), sum(
+        1 for st in stats for _, c, _ in st.darkwakes if c == "Bluetooth"))
+    return "\n".join(L)
+
+
+def render_list(model, sessions):
+    L = [f"Sessions since {fmt_t(model.pm.first)}:",
+         f"  {'#':>2}  {'start':<16}{'end':<16}{'duration':>9}{'asleep':>8}{'wakes':>7}  note"]
+    rows = []
+    for i, sp in enumerate(reversed(sessions), 1):
+        st = compute(model, sp)
+        rows.append((i, sp, st))
+        end = "now" if sp.ended == "ongoing" else fmt_t(sp.end)
+        L.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_dur(st.dur):>9}"
+                 f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
+    return "\n".join(L), rows
+
+
+# -------------------------------------------------------------------- input
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def parse_when(s):
+    s = s.strip().lower()
+    now = dt.datetime.fromtimestamp(NOW)
+    for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return dt.datetime.strptime(s, f).timestamp()
+        except ValueError:
+            pass
+    m = re.match(r"^(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d\d)$", s)
+    if m:
+        d = now.replace(month=int(m.group(1)), day=int(m.group(2)),
+                        hour=int(m.group(3)), minute=int(m.group(4)), second=0, microsecond=0)
+        if d > now:
+            d = d.replace(year=d.year - 1)
+        return d.timestamp()
+    m = re.match(r"^(?:(today|yesterday|[a-z]{3})[a-z]*\s+)?(\d{1,2}):(\d\d)$", s)
+    if m:
+        day, hh, mm = m.group(1), int(m.group(2)), int(m.group(3))
+        base = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if day == "yesterday":
+            base -= dt.timedelta(days=1)
+        elif day in WEEKDAYS:
+            back = (now.weekday() - WEEKDAYS.index(day)) % 7
+            base -= dt.timedelta(days=back)
+            if base > now:
+                base -= dt.timedelta(days=7)
+        elif day in (None, "today") and base > now and day is None:
+            base -= dt.timedelta(days=1)
+        return base.timestamp()
+    raise SystemExit(f"can't parse time: {s!r}  (try '2026-11-26 23:00', 'thu 18:00', 'yesterday 22:00', '07:30')")
+
+
+def parse_dur(s):
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([mhd])\s*$", s.lower())
+    if not m:
+        raise SystemExit(f"can't parse duration: {s!r}  (try 45m, 3h, 2d)")
+    return float(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def parse_pick(s, n):
+    s = s.strip().lower()
+    if not s:
+        return [1]
+    if s == "all":
+        return list(range(1, n + 1))
+    out = []
+    for part in s.split(","):
+        part = part.strip()
+        m = re.match(r"^(\d+)\s*-\s*(\d+)$", part)
+        if m:
+            a, b = sorted((int(m.group(1)), int(m.group(2))))
+            out += list(range(a, b + 1))
+        elif part.isdigit():
+            out.append(int(part))
+        else:
+            raise ValueError(part)
+    bad = [x for x in out if not 1 <= x <= n]
+    if bad:
+        raise ValueError(",".join(map(str, bad)))
+    return sorted(set(out))
+
+
+def is_overnight(sp):
+    if sp.end - sp.start <= 4 * 3600:
+        return False
+    d = lt(sp.start).date() - dt.timedelta(days=1)
+    while dt.datetime.combine(d, dt.time()).timestamp() < sp.end:
+        w0 = dt.datetime.combine(d, dt.time(2)).timestamp()
+        w1 = dt.datetime.combine(d, dt.time(5)).timestamp()
+        if sp.start < w1 and sp.end > w0:
+            return True
+        d += dt.timedelta(days=1)
+    return False
+
+
+SOURCES = """Where sleep-report's data comes from (no root needed):
+
+  pmset -g log           sleep, wake and dark-wake events with reasons and durations,
+                         the wake each sleep armed ("Wake Requests"), power assertions
+                         (who blocked sleep), display on/off.   Retention: ~7 days.
+  unified log            powerd "ClamshellState" lines = lid open/closed, and
+                         "DesktopMode" (external display + AC). Needed to spot
+                         "lid closed but never slept". Retention: a few days.
+                         Past days are cached in ~/Library/Caches/sleep-report.
+  powerlog database      /private/var/db/powerlog/.../CurrentPowerlog.PLSQL + Archives:
+                         per-process CPU time and Wi-Fi/wired bytes. Undocumented and
+                         patchy: usually today plus a day or two, with gaps. Each report
+                         says how much of the span it covers.
+  pmset -g custom/sched  settings and upcoming scheduled wakes (current values only).
+
+Not visible: where network traffic went (hosts), redacted <private> log fields,
+the Bluetooth-wake setting (shown instead as Bluetooth-caused wakes), anything
+older than ~7 days."""
+
+
+# --------------------------------------------------------------------- main
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Report what this Mac did while it was supposed to be asleep.",
+        epilog="With no options in a terminal, lists recent sessions and asks which to report on.")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--last", metavar="DUR", help="fixed window ending now, e.g. 45m, 3h, 2d")
+    g.add_argument("--since", metavar="WHEN", help="window start: '2026-11-26 23:00', 'thu 18:00', 'yesterday 22:00', '07:30'")
+    g.add_argument("--nights", type=int, metavar="N", help="last N overnight sessions (>4h, overlapping 02:00–05:00)")
+    g.add_argument("--session", metavar="N", help="session number(s) from --list, e.g. 2 or 1-3")
+    g.add_argument("--list", action="store_true", help="list sessions and exit")
+    g.add_argument("--sources", action="store_true", help="explain the data sources and exit")
+    ap.add_argument("--until", metavar="WHEN", help="window end for --since (default: now)")
+    ap.add_argument("--no-lid", action="store_true", help="skip the unified-log lid lookup (faster, misses 'lid closed but awake')")
+    ap.add_argument("-v", "--verbose", action="store_true", help="show raw wake reasons")
+    args = ap.parse_args()
+
+    if args.sources:
+        print(SOURCES)
+        return
+    if args.until and not args.since:
+        ap.error("--until needs --since")
+
+    pm = load_pmset()
+    if not pm.trans:
+        raise SystemExit("no sleep/wake events found in `pmset -g log`")
+
+    if args.last or args.since:
+        a = NOW - parse_dur(args.last) if args.last else parse_when(args.since)
+        b = parse_when(args.until) if args.until else NOW
+        if b <= a:
+            raise SystemExit("window end is before its start")
+        lo = max(a, pm.first) - 86400  # lid state at window start
+    else:
+        a = b = None
+        lo = pm.first
+
+    lid_rows, lid_ok = [], False
+    if not args.no_lid:
+        lid_rows = load_lid(max(lo, pm.first), NOW)
+        lid_ok = any(k == "lid" for _, k, _ in lid_rows)
+    segs, lid = build_segments(pm, lid_rows)
+    model = Model(pm, segs, lid, lid_ok)
+
+    if a is not None:
+        if a < pm.first:
+            warn(f"note: pmset log only goes back to {fmt_t(pm.first)}")
+        sp = Span(a, b, f"window start ({'last ' + args.last if args.last else 'since ' + args.since})",
+                  "now" if b >= NOW - 60 else "window end", is_session=False)
+        print(render_full(model, compute(model, sp), args.verbose))
+        return
+
+    sessions = model.sessions()
+    if not sessions:
+        raise SystemExit("no sleep sessions found in the last ~7 days")
+
+    if args.nights:
+        picked = [s for s in sessions if is_overnight(s)][-args.nights:]
+        if not picked:
+            raise SystemExit("no overnight sessions (>4h, overlapping 02:00–05:00) found")
+        stats = [compute(model, s) for s in picked]
+        print(render_full(model, stats[0], args.verbose) if len(stats) == 1
+              else render_summary(model, stats))
+        return
+
+    listing, rows = render_list(model, sessions)
+    if args.list:
+        print(listing)
+        return
+
+    if args.session:
+        try:
+            picks = parse_pick(args.session, len(rows))
+        except ValueError as e:
+            raise SystemExit(f"bad session number: {e} (see --list)")
+    elif sys.stdin.isatty() and sys.stdout.isatty():
+        print(listing)
+        while True:
+            try:
+                s = input("Report on which? [1]  (e.g. 2 · 1-3 · 2,4 · all) ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            try:
+                picks = parse_pick(s, len(rows))
+                break
+            except ValueError as e:
+                print(f"  not a session number: {e}")
+        print()
+    else:
+        picks = [1]
+
+    chosen = [rows[i - 1][2] for i in picks]
+    chosen.sort(key=lambda st: st.span.start)
+    if len(chosen) == 1:
+        print(render_full(model, chosen[0], args.verbose))
+    else:
+        print(render_summary(model, chosen))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        pass
