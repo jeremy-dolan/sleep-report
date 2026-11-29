@@ -513,6 +513,7 @@ def powerlog_dbs():
 
 
 LID_KEEP_DAYS = 14  # pmset -g log only reaches back ~7 days
+HIGH_DRAIN = 1.0  # %/hour; a sleeping Apple-silicon laptop normally loses well under this
 
 
 def prune_cache():
@@ -721,10 +722,53 @@ class Stats:
     batt1: tuple
     depths: collections.Counter
     long_dark: list  # (Seg, [names])
+    batt_samples: list  # (t, src, pct): last reading before the span, then all inside it
 
     @property
     def dur(self):
         return self.span.end - self.span.start
+
+    @property
+    def battery_run(self):
+        """Longest stretch of the span spent on battery: (start, end, pct0, pct1)."""
+        s, best = self.batt_samples, None
+        i = 0
+        while i < len(s):
+            if s[i][1] != "Battery":
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(s) and s[j + 1][1] == "Battery":
+                j += 1
+            t0 = max(s[i][0], self.span.start)
+            t1 = s[j + 1][0] if j + 1 < len(s) else self.span.end
+            if best is None or t1 - t0 > best[1] - best[0]:
+                best = (t0, t1, s[i][2], s[j][2])
+            i = j + 1
+        return best
+
+    @property
+    def drain(self):
+        """Battery drain over the longest on-battery stretch, or None.
+
+        Returns (rate %/h, is_upper_bound). Needs at least an hour on battery:
+        pmset reports whole percents, so a 0% drop over H hours means "< 1/H %/h".
+        """
+        r = self.battery_run
+        if r is None:
+            return None
+        hours = (r[1] - r[0]) / 3600
+        if hours < 1:
+            return None
+        drop = r[2] - r[3]
+        if drop <= 0:
+            return 1 / hours, True
+        return drop / hours, False
+
+    @property
+    def high_drain(self):
+        d = self.drain
+        return d is not None and not d[1] and d[0] > HIGH_DRAIN and self.asleep > 0.9 * self.dur
 
     @property
     def closed_awake(self):
@@ -786,13 +830,15 @@ def compute(model, span):
     i0 = bisect.bisect_right(bt, a + 1) - 1
     i1 = bisect.bisect_right(bt, b + 1) - 1
     batt = [model.pm.battery[i] for i in (i0, i1) if i >= 0]
+    samples = model.pm.battery[max(i0, 0):i1 + 1] if i1 >= 0 else []
     depths = collections.Counter(s.depth for s in segs if s.kind in ("darkwake", "wake") and s.depth)
     long_dark = []
     for s, _, _ in dws:
         if s.dur > 300:
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
-                 batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark)
+                 batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
+                 samples)
 
 
 def top_bg(asserts, wake, n):
@@ -810,6 +856,8 @@ def session_note(st):
         notes.append("⚠ lid closed, never slept")
     elif st.closed_awake > 600:
         notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
+    if st.high_drain:
+        notes.append(f"⚠ battery drain {fmt_rate(st.drain)}")
     if st.long_dark:
         notes.append(f"⚠ {len(st.long_dark)} long dark wake" + ("s" if len(st.long_dark) > 1 else ""))
     if st.display_cycles > 20:
@@ -904,11 +952,8 @@ def render_full(model, st, verbose=False):
     title = "Session" if sp.is_session else "Window"
     L.append(f"{title:<9}{fmt_t(sp.start, secs=True)} → {fmt_t(sp.end, secs=True)}  ({fmt_dur(st.dur)})")
 
-    def batt(b):
-        return f"{'on AC' if b[1] == 'AC' else 'on battery'} {b[2]}%" if b else ""
-
-    L.append(f"{'Began':<9}{sp.began}" + (f" · {batt(st.batt0)}" if st.batt0 else ""))
-    L.append(f"{'Ended':<9}{sp.ended}" + (f" · {batt(st.batt1)}" if st.batt1 else ""))
+    L.append(f"{'Began':<9}{sp.began}")
+    L.append(f"{'Ended':<9}{sp.ended}")
     if not model.lid_ok:
         L.append("         (lid data unavailable: awake-with-lid-closed can't be detected)")
     L.append("")
@@ -936,6 +981,7 @@ def render_full(model, st, verbose=False):
     if user:
         parts.append(f"awake {fmt_dur(user)} ({pct(user, d)})")
     L.append(f"{'Time':<9}" + " · ".join(parts))
+    L.append(f"{'Battery':<9}{battery_line(st)}")
     L.append("")
 
     # wakes
@@ -1115,19 +1161,58 @@ def render_full(model, st, verbose=False):
     return "\n".join(L)
 
 
+def fmt_rate(d):
+    rate, bound = d
+    return f"<{rate:.1f}%/h" if bound else f"{rate:.1f}%/h"
+
+
+def battery_line(st):
+    s = st.batt_samples
+    if not s:
+        return "no readings"
+    srcs = {src for _, src, _ in s}
+    if srcs == {"AC"}:
+        return f"on AC ({s[-1][2]}%)"
+    d = st.drain
+    if "AC" in srcs:
+        changes = [f"{'AC' if src == 'AC' else 'battery'} {fmt_t(t, day=False)}"
+                   for (_, p, _), (t, src, _) in zip(s, s[1:]) if src != p]
+        head = f"{s[0][2]}% → {s[-1][2]}%, partly on AC (to " + ", ".join(changes) + ")"
+        if d is None:
+            return head + "; under 1h on battery, drain not measured"
+        r = st.battery_run
+        head += (f"; on battery {fmt_t(r[0], day=False)}–{fmt_t(r[1], day=False)}: "
+                 f"{r[2]}% → {r[3]}%")
+        txt = head
+    else:
+        txt = f"{s[0][2]}% → {s[-1][2]}% on battery over {fmt_dur(st.dur)}"
+        if d is None:
+            return txt + " (too short to measure drain)"
+    note = (" (pmset reports whole percents)" if d[1] else
+            f"  ⚠ high for sleep (> {HIGH_DRAIN:g}%/h)" if st.high_drain else "")
+    return f"{txt} · {fmt_rate(d)}{note}"
+
+
 def render_summary(model, stats):
     L = [f"{'session':<17}{'span':<14}{'dur':>7}{'asleep':>8}{'wakes':>7}"
-         f"{'awake':>8}  {'battery':<11}flags"]
+         f"{'awake':>8}  {'battery':<22}flags"]
     for st in stats:
         sp = st.span
         span = f"{fmt_t(sp.start, day=False)}–{fmt_t(sp.end, day=False)}"
+        s = st.batt_samples
         b = ""
-        if st.batt0 and st.batt1:
-            b = "AC" if st.batt0[1] == st.batt1[1] == "AC" else f"{st.batt0[2]}→{st.batt1[2]}%"
+        if s and all(src == "AC" for _, src, _ in s):
+            b = "AC"
+        elif s:
+            b = f"{s[0][2]}→{s[-1][2]}%"
+            if any(src == "AC" for _, src, _ in s):
+                b += "+AC"
+            if st.drain:
+                b += " " + fmt_rate(st.drain)
         awake = st.dark + st.closed_awake
         L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_dur(st.dur):>7}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_dur(awake):>8}  "
-                 f"{b:<11}{session_note(st)}")
+                 f"{b:<22}{session_note(st)}")
     L.append("")
     tot_sl = collections.Counter()
     for st in stats:
