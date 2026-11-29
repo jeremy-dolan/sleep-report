@@ -19,19 +19,19 @@ A night when a USB receiver kept a closed laptop awake:
 
 ```
 % sleep-report
-Sessions since Sat 03/07 23:58:
+Sessions since Sun 03/08 00:27:
    #  start           end              duration  asleep  wakes  note
-   1  Sat 03/14 11:23 Sat 03/14 22:22    10h58m     99%     46
-   2  Sat 03/14 00:22 Sat 03/14 08:31     8h08m    100%     25
-   3  Fri 03/13 19:20 Fri 03/13 22:20     3h00m     95%     13
-   4  Fri 03/13 10:17 Fri 03/13 14:26     4h09m     99%     12
-   5  Fri 03/13 02:14 Fri 03/13 08:51     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
-   6  Thu 03/12 19:24 Thu 03/12 22:42     3h18m      4%     36  ⚠ 4 long dark wakes
-   7  Thu 03/12 00:00 Thu 03/12 11:07    11h06m     99%     42
-   8  Wed 03/11 01:23 Wed 03/11 09:45     8h21m     99%     28
+   1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
+   2  Sat 03/14 00:41 Sat 03/14 08:50     8h08m    100%     25
+   3  Fri 03/13 19:39 Fri 03/13 22:39     3h00m     95%     13
+   4  Fri 03/13 10:36 Fri 03/13 14:45     4h09m     99%     12
+   5  Fri 03/13 02:33 Fri 03/13 09:10     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
+   6  Thu 03/12 19:43 Thu 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
+   7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
+   8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28
 Report on which? [1]  (e.g. 2 · 1-3 · 2,4 · all) 5
 
-Session  Fri 03/13 02:14:16 → Fri 03/13 08:51:58  (6h37m)
+Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
 Began    lid closed — did not sleep
 Ended    lid opened
 
@@ -41,7 +41,11 @@ Ended    lid opened
    → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.
 
 Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h37m (100%)
-Battery  80% → 80%, on AC, then battery from 08:51 (under 1h on battery: drain not measured)
+Battery  80% → 80%, on AC, then battery from 09:10 (under 1h on battery: drain not measured)
+
+Timeline 02    03    04    05    06    07    08    09
+         ████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████
+         · asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use
 
 Wakes    none
 
@@ -87,8 +91,8 @@ Sleep depth  n/a (no wakes from sleep in this span)
 
 Scheduled wakes
   fired in span:  none
-  upcoming:       Sun 03/15 06:17  wake — calaccessd.travelEngine.periodicRefreshTimer
-                  Sun 03/15 11:23  wake — acmd.alarm
+  upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer
+                  Sun 03/15 11:42  wake — acmd.alarm
 
 Settings (pmset -g custom)
                         AC       Battery
