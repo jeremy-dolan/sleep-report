@@ -831,6 +831,10 @@ def compute(model, span):
     i1 = bisect.bisect_right(bt, b + 1) - 1
     batt = [model.pm.battery[i] for i in (i0, i1) if i >= 0]
     samples = model.pm.battery[max(i0, 0):i1 + 1] if i1 >= 0 else []
+    # the reading before the span can be hours old (taken while in use), so it
+    # would charge pre-session drain to the session; keep it only if it's fresh
+    if len(samples) > 1 and samples[0][0] < a - 120:
+        samples = samples[1:]
     depths = collections.Counter(s.depth for s in segs if s.kind in ("darkwake", "wake") and s.depth)
     long_dark = []
     for s, _, _ in dws:
