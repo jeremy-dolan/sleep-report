@@ -914,6 +914,7 @@ def load_settings():
 
 
 def render_settings(prof, bt_wakes):
+    """bt_wakes: (Bluetooth wakes, wakes from the shared Wi-Fi/Bluetooth chip)."""
     cols = [c for c in ("AC", "Battery") if c in prof] or list(prof)
     lines = ["Settings (pmset -g custom)"]
     lines.append(f"  {'':<22}" + "".join(f"{c:<9}" for c in cols))
@@ -932,8 +933,12 @@ def render_settings(prof, bt_wakes):
         flag = "← " if (key == "powernap" and "on" in shown) or (
             key == "ttyskeepawake" and "on" in shown) else "  "
         lines.append(f"  {key:<22}" + "".join(f"{v:<9}" for v in shown) + f"{flag}{desc}")
+    bt, combo = bt_wakes
+    pad = 2 + 22 + 9 * len(cols)
     lines.append(f"  {'Bluetooth wake':<22}" + "".join(f"{'?':<9}" for _ in cols) +
-                 f"  not readable without root; Bluetooth-caused wakes in span: {bt_wakes}")
+                 f"  setting needs root; Bluetooth wakes this span: {bt}")
+    if combo:
+        lines.append(" " * (pad + 2) + f"+{combo} more from the shared Wi-Fi/Bluetooth chip")
     return lines
 
 
@@ -1172,7 +1177,7 @@ def render_full(model, st, verbose=False):
         L.append(f"  {'upcoming:':<16}none")
     L.append("")
 
-    L += render_settings(load_settings(), bt_text(st.darkwakes))
+    L += render_settings(load_settings(), bt_counts(st.darkwakes))
     if sp.end >= NOW - 60:
         b = blockers_now()
         if b:
@@ -1319,14 +1324,14 @@ def render_summary(model, stats):
     L.append("Upcoming scheduled wakes: " +
              ("; ".join(f"{fmt_t(t)} {who}" for t, _, who in sched) if sched else "none"))
     L.append("")
-    L += render_settings(load_settings(), bt_text([w for st in stats for w in st.darkwakes]))
+    L += render_settings(load_settings(), bt_counts([w for st in stats for w in st.darkwakes]))
     return "\n".join(L)
 
 
-def bt_text(darkwakes):
+def bt_counts(darkwakes):
     bt = sum(1 for _, c, _ in darkwakes if c == "Bluetooth")
     combo = sum(1 for _, c, _ in darkwakes if c == "Wi-Fi/Bluetooth chip")
-    return f"{bt}" + (f" (+{combo} from the shared Wi-Fi/Bluetooth chip)" if combo else "")
+    return bt, combo
 
 
 def render_list(model, sessions):

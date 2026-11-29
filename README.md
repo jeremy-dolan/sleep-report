@@ -107,5 +107,5 @@ Settings (pmset -g custom)
   standby               on       on         allow standby (deeper sleep) after a delay
   hibernatemode         3        3          3 = RAM stays powered + safety image on disk
   powermode             0        1          energy mode (0 auto/1 low/2 high)
-  Bluetooth wake        ?        ?          not readable without root; Bluetooth-caused wakes in span: 0
+  Bluetooth wake        ?        ?          setting needs root; Bluetooth wakes this span: 0
 ```
