@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""sleep-report: what did this Mac do while it was supposed to be asleep?
+"""sleep-report: report macOS sleep and wake activity (dark wakes, wake causes,
+sleep blockers, and per-process CPU and network).
 
 Reads (no root needed):
   pmset -g log        sleep/wake/dark-wake events, wake requests, assertions (~7 days)
@@ -375,6 +376,8 @@ def wake_cause(reason):
         return "scheduled timer"
     if re.search(r"\brtc\b", r):
         return "scheduled wake (rtc)"
+    if re.search(r"wifibt", r, re.I):  # combined Wi-Fi/Bluetooth chip: can't tell which
+        return "Wi-Fi/Bluetooth chip"
     if re.search(r"blue|\bBT\b", r, re.I):
         return "Bluetooth"
     if re.search(r"wlan|ARPT|wifi|\bnetwork\b", r, re.I):
@@ -645,10 +648,19 @@ class Model:
         i = bisect.bisect_right(self.req_t, t) - 1
         return self.pm.requests[i][1] if i >= 0 and t - self.req_t[i] < 86400 else None
 
-    def awake_fraction(self, a, b):
-        if b <= a:
-            return 0.0
-        return sum(s.dur for s in self.segs_in(a, b) if s.awake) / (b - a)
+    def dark_overlap(self, a, b):
+        return sum(s.dur for s in self.segs_in(a, b) if s.state == "DARK") if b > a else 0
+
+    def run_times(self, a, b):
+        """(seconds fully awake, seconds in dark wake) within [a, b]."""
+        aw = dk = 0.0
+        if b > a:
+            for s in self.segs_in(a, b):
+                if s.awake:
+                    aw += s.dur
+                elif s.state == "DARK":
+                    dk += s.dur
+        return aw, dk
 
     def sessions(self):
         out, cur, first_sleep = [], None, None
@@ -778,16 +790,17 @@ def compute(model, span):
     long_dark = []
     for s, _, _ in dws:
         if s.dur > 300:
-            long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), 3)))
+            long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark)
 
 
-def top_bg(asserts, n):
+def top_bg(asserts, wake, n):
+    """Background tasks that ran longest inside one dark wake."""
     held = collections.Counter()
     for x in asserts:
         if x.atype in BG_TYPES and x.action in END_ACTIONS and x.proc != "powerd":
-            held[norm_name(x)] += x.held
+            held[norm_name(x)] += max(0, min(x.t, wake.end) - max(x.t - x.held, wake.start))
     return [k for k, _ in held.most_common(n)]
 
 
@@ -1000,10 +1013,11 @@ def render_full(model, st, verbose=False):
             k = norm_name(x)
             if x.action in END_ACTIONS:
                 bg_n[k] += 1
-                bg_held[k] += x.held
+                # an assertion can stay open across sleep; count only dark-wake time
+                bg_held[k] += model.dark_overlap(x.t - x.held, x.t)
         if bg_held or bg_n:
             L.append("Background work during dark wakes (from power assertions)")
-            L.append(f"  {'task':<62}{'runs':>5} {'held':>7}")
+            L.append(f"  {'task':<62}{'runs':>5} {'awake':>7}")
             for k in sorted(set(bg_n) | set(bg_held), key=lambda k: -bg_held[k])[:8]:
                 L.append(f"  {k[:61]:<62}{bg_n[k]:>5} {fmt_dur(bg_held[k]):>7}")
             L.append("")
@@ -1019,13 +1033,21 @@ def render_full(model, st, verbose=False):
         frac_cache = {}
 
         def split(ts, te, v):
-            ov = max(0.0, min(te, sp.end) - max(ts, sp.start))
-            share = v * ov / (te - ts) if te > ts else 0
+            """Share of a powerlog bucket's value that falls in this span, as
+            (while awake, while in dark wakes). Processes only run while the Mac
+            is awake or in a dark wake, so divide by running time, not wall time."""
             key = (ts, te)
             if key not in frac_cache:
-                frac_cache[key] = model.awake_fraction(max(ts, sp.start), min(te, sp.end))
-            aw = frac_cache[key]
-            return share * aw, share * (1 - aw)
+                aw_all, dk_all = model.run_times(ts, te)
+                aw_in, dk_in = model.run_times(max(ts, sp.start), min(te, sp.end))
+                run = aw_all + dk_all
+                if run > 0:
+                    frac_cache[key] = (aw_in / run, dk_in / run)
+                else:  # no state data for the bucket: fall back to wall time
+                    ov = max(0.0, min(te, sp.end) - max(ts, sp.start))
+                    frac_cache[key] = (ov / (te - ts) if te > ts else 0, 0.0)
+            fa, fd = frac_cache[key]
+            return v * fa, v * fd
 
         c_aw, c_sl = collections.Counter(), collections.Counter()
         for (ts, te, name), v in cpu.items():
@@ -1035,11 +1057,11 @@ def render_full(model, st, verbose=False):
             c_sl[n] += y
         tot = c_aw + c_sl
         L.append(f"CPU (minutes; {covtxt})")
-        L.append(f"  {'process':<30}{'total':>8}{'while asleep*':>15}")
+        L.append(f"  {'process':<30}{'total':>8}{'asleep*':>10}")
         for n, v in tot.most_common(8):
             if v < 6:
                 break
-            L.append(f"  {n[:29]:<30}{v / 60:>8.1f}{c_sl[n] / 60:>15.1f}")
+            L.append(f"  {n[:29]:<30}{v / 60:>8.1f}{pct(c_sl[n], v):>10}")
         L.append("")
         n_in, n_out, n_sl = collections.Counter(), collections.Counter(), collections.Counter()
         for (ts, te, name), (bi, bo) in net.items():
@@ -1050,12 +1072,14 @@ def render_full(model, st, verbose=False):
             n_out[n] += ao + so
             n_sl[n] += si + so
         L.append("Network (Wi-Fi + wired)")
-        L.append(f"  {'process':<30}{'in':>10}{'out':>10}{'while asleep*':>15}")
-        for n, _ in (n_in + n_out).most_common(8):
-            if n_in[n] + n_out[n] < 100 * 1024:
+        L.append(f"  {'process':<30}{'in':>10}{'out':>10}{'asleep*':>10}")
+        for n, tot_b in (n_in + n_out).most_common(8):
+            if tot_b < 100 * 1024:
                 break
-            L.append(f"  {n[:29]:<30}{fmt_bytes(n_in[n]):>10}{fmt_bytes(n_out[n]):>10}{fmt_bytes(n_sl[n]):>15}")
-        L.append("  * asleep = sleep + dark wakes; powerlog buckets are ~30 min while asleep, so approximate")
+            L.append(f"  {n[:29]:<30}{fmt_bytes(n_in[n]):>10}{fmt_bytes(n_out[n]):>10}"
+                     f"{pct(n_sl[n], tot_b):>10}")
+        L.append("  * share used while asleep (sleep + dark wakes); approximate, since")
+        L.append("    powerlog buckets are ~30 min while the Mac sleeps")
         L.append("")
 
     # sleep depth
@@ -1083,8 +1107,7 @@ def render_full(model, st, verbose=False):
         L.append(f"  {'upcoming:':<16}none")
     L.append("")
 
-    bt = sum(1 for _, c, _ in st.darkwakes if c == "Bluetooth")
-    L += render_settings(load_settings(), bt)
+    L += render_settings(load_settings(), bt_text(st.darkwakes))
     if sp.end >= NOW - 60:
         b = blockers_now()
         if b:
@@ -1113,8 +1136,10 @@ def render_summary(model, stats):
             a, b = max(ts, st.span.start), min(te, st.span.end)
             if b <= a or te <= ts:
                 continue
-            share = (b - a) / (te - ts) * (1 - model.awake_fraction(a, b))
-            tot_sl[app_name(name)] += (bi + bo) * share
+            aw_all, dk_all = model.run_times(ts, te)
+            _, dk_in = model.run_times(a, b)
+            if aw_all + dk_all > 0:
+                tot_sl[app_name(name)] += (bi + bo) * dk_in / (aw_all + dk_all)
     top = [(n, v) for n, v in tot_sl.most_common(5) if v > 1024 * 1024]
     if top:
         L.append("Network while asleep (approx.), all selected sessions: " +
@@ -1127,9 +1152,14 @@ def render_summary(model, stats):
     L.append("Upcoming scheduled wakes: " +
              ("; ".join(f"{fmt_t(t)} {who}" for t, _, who in sched) if sched else "none"))
     L.append("")
-    L += render_settings(load_settings(), sum(
-        1 for st in stats for _, c, _ in st.darkwakes if c == "Bluetooth"))
+    L += render_settings(load_settings(), bt_text([w for st in stats for w in st.darkwakes]))
     return "\n".join(L)
+
+
+def bt_text(darkwakes):
+    bt = sum(1 for _, c, _ in darkwakes if c == "Bluetooth")
+    combo = sum(1 for _, c, _ in darkwakes if c == "Wi-Fi/Bluetooth chip")
+    return f"{bt}" + (f" (+{combo} from the shared Wi-Fi/Bluetooth chip)" if combo else "")
 
 
 def render_list(model, sessions):
@@ -1252,7 +1282,8 @@ older than ~7 days."""
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Report what this Mac did while it was supposed to be asleep.",
+        description="Report macOS sleep and wake activity (dark wakes, wake causes, "
+                    "sleep blockers, and per-process CPU and network).",
         epilog="With no options in a terminal, lists recent sessions and asks which to report on.")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--last", metavar="DUR", help="fixed window ending now, e.g. 45m, 3h, 2d")
