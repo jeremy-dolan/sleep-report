@@ -995,6 +995,12 @@ def render_full(model, st, verbose=False):
         parts.append(f"awake {fmt_dur(user)} ({pct(user, d)})")
     L.append(f"{'Time':<9}" + " · ".join(parts))
     L.append(f"{'Battery':<9}{battery_line(st)}")
+    if st.dur >= 3600:  # shorter spans are mostly padding at hour resolution
+        L.append("")
+        ruler, strip = timeline(model, sp.start, sp.end, tl_step(st.dur))
+        L.append(f"{'Timeline':<9}{ruler}")
+        L.append(f"{'':<9}{strip}")
+        L.append(f"{'':<9}{TL_LEGEND}")
     L.append("")
 
     # wakes
@@ -1174,6 +1180,58 @@ def render_full(model, st, verbose=False):
     return "\n".join(L)
 
 
+TL_STEPS = (300, 600, 900, 1800, 3600)  # candidate cell sizes, seconds
+TL_WIDTH = 72  # max cells per strip
+TL_LEGEND = "· asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use"
+
+
+def tl_step(seconds):
+    """Smallest cell size that fits `seconds` (padded to whole hours) in TL_WIDTH cells."""
+    span = (seconds // 3600 + 2) * 3600
+    return next((s for s in TL_STEPS if span / s <= TL_WIDTH), TL_STEPS[-1])
+
+
+def timeline(model, a, b, step):
+    """(ruler, strip) for [a, b] widened to whole hours, one character per cell.
+
+    Wakes under a minute are hidden (every night has dozens of 2-second timer
+    wakes; showing them makes a healthy night look busy).
+    """
+    t0 = dt.datetime.fromtimestamp(a).replace(minute=0, second=0, microsecond=0).timestamp()
+    t1 = dt.datetime.fromtimestamp(b).replace(minute=0, second=0, microsecond=0).timestamp()
+    if t1 < b:
+        t1 += 3600
+    cells, starts = [], []
+    t = t0
+    while t < t1:
+        e = t + step
+        starts.append(t)
+        ss = [] if t >= NOW or e <= model.pm.first else model.segs_in(t, e)
+        user = sum(s.dur for s in ss if s.state in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"))
+        closed = sum(s.dur for s in ss if s.state == "AWAKE_CLOSED")
+        dark = sum(s.dur for s in ss if s.state == "DARK")
+        if not ss:
+            cells.append(" ")  # no data: before the log starts, or in the future
+        elif user > 60:
+            cells.append("█")
+        elif closed > 60:
+            cells.append("▓")
+        elif dark < 60:
+            cells.append("·")
+        else:
+            cells.append("▃" if dark < step / 2 else "▅")
+        t = e
+    # hour labels: two digits at each cell that starts an hour, if there's room
+    # (with a gap after the previous label)
+    ruler = [" "] * len(cells)
+    for i, t in enumerate(starts):
+        d = dt.datetime.fromtimestamp(t)
+        if d.minute or i + 2 > len(cells) or (i and ruler[i - 1] != " "):
+            continue
+        ruler[i:i + 2] = f"{d.hour:02d}"
+    return "".join(ruler), "".join(cells)
+
+
 def fmt_rate(d):
     rate, bound = d
     return f"<{rate:.1f}%/h" if bound else f"{rate:.1f}%/h"
@@ -1228,6 +1286,15 @@ def render_summary(model, stats):
         L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_dur(st.dur):>7}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_dur(awake):>8}  "
                  f"{b:<22}{session_note(st)}")
+    L.append("")
+    # one strip per session, same cell size throughout so rows compare
+    step = tl_step(max(st.dur for st in stats))
+    L.append("Timelines")
+    for st in stats:
+        ruler, strip = timeline(model, st.span.start, st.span.end, step)
+        L.append(f"  {'':<11}{ruler}")
+        L.append(f"  {lt(st.span.start).strftime('%a %m/%d'):<11}{strip}")
+    L.append(f"  {'':<11}{TL_LEGEND}")
     L.append("")
     tot_sl = collections.Counter()
     for st in stats:
