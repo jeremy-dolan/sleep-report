@@ -509,6 +509,48 @@ def powerlog_dbs():
     return files
 
 
+LID_KEEP_DAYS = 14  # pmset -g log only reaches back ~7 days
+
+
+def prune_cache():
+    """Keep the cache bounded: it is never mentioned to the user, so it must not grow.
+
+    - decompressed powerlog copies are dropped once macOS deletes the source archive,
+      so the cache never holds more than macOS's own (few-day) archive set
+    - lid files older than LID_KEEP_DAYS are dropped (useless past the pmset log)
+    - leftover .tmp files from interrupted runs are dropped after an hour
+    """
+    cutoff = (dt.date.fromtimestamp(NOW) - dt.timedelta(days=LID_KEEP_DAYS)).isoformat()
+    arch = os.path.join(POWERLOG_DIR, "Archives")
+    try:
+        sources = set(os.listdir(arch))
+    except OSError:
+        sources = None  # can't see the archives: leave the copies alone
+    for d in (CACHE, os.path.join(CACHE, "powerlog")):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            stale = False
+            if n.endswith(".tmp"):
+                try:
+                    stale = NOW - os.path.getmtime(p) > 3600
+                except OSError:
+                    continue
+            elif d == CACHE:
+                m = re.match(r"lid-(\d{4}-\d\d-\d\d)\.json$", n)
+                stale = bool(m) and m.group(1) < cutoff
+            elif n.endswith(".PLSQL") and sources is not None:
+                stale = n + ".gz" not in sources
+            if stale:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
 def powerlog_query(t0, t1):
     """Return (cpu_rows, net_rows, covered_intervals). Rows are de-duplicated."""
     cpu, net, cover = {}, {}, set()
@@ -1191,7 +1233,9 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
   unified log            powerd "ClamshellState" lines = lid open/closed, and
                          "DesktopMode" (external display + AC). Needed to spot
                          "lid closed but never slept". Retention: a few days.
-                         Past days are cached in ~/Library/Caches/sleep-report.
+                         Past days are cached in ~/Library/Caches/sleep-report
+                         (pruned every run: lid days >14 old, powerlog copies
+                         once macOS deletes the original archive).
   powerlog database      /private/var/db/powerlog/.../CurrentPowerlog.PLSQL + Archives:
                          per-process CPU time and Wi-Fi/wired bytes. Undocumented and
                          patchy: usually today plus a day or two, with gaps. Each report
@@ -1228,6 +1272,7 @@ def main():
     if args.until and not args.since:
         ap.error("--until needs --since")
 
+    prune_cache()
     pm = load_pmset()
     if not pm.trans:
         raise SystemExit("no sleep/wake events found in `pmset -g log`")
