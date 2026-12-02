@@ -4,10 +4,11 @@ Report macOS sleep and wake activity (dark wakes, wake causes, sleep blockers,
 and per-process CPU and network).
 
 ```
-sleep-report                 # list recent sleep sessions and pick one
+sleep-report                 # menu: sessions, blockers right now, or settings
 sleep-report --nights 3      # last three overnight sessions
 sleep-report --last 45m      # any window: --last, or --since/--until
 sleep-report --sources       # what data it reads, and its limits
+sleep-report --blockers      # what is blocking sleep right now
 sleep-report --settings      # power settings and what each one does
 ```
 
@@ -20,6 +21,13 @@ A night when a USB receiver kept a closed laptop awake:
 
 ```
 % sleep-report
+sleep-report
+  Enter  report on recent sleep sessions
+  b      sleep blockers right now
+  s      power settings
+  q      quit
+Choice [Enter]:
+
 Sessions since Sun 03/08 00:27:
    #  start           end              duration  asleep  wakes  note
    1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
@@ -98,12 +106,34 @@ Scheduled wakes
 Settings powernap on · ttyskeepawake on  (see sleep-report --settings)
 ```
 
+## Sleep blockers right now
+
+`--blockers` (or `b` in the menu) shows what is blocking sleep at this moment,
+how long each blocker has been held, and when it lets go. It leaves out
+blockers that exist only because someone is using the Mac, and says so at the
+bottom.
+
+```
+% sleep-report --blockers
+Sleep blockers right now (pmset -g assertions)
+
+  process        kind               what                                     held  releases
+  caffeinate     blocks ALL sleep   caffeinate command-line tool               0s  in 8s
+  caffeinate     blocks idle sleep  caffeinate command-line tool            2m29s  in 2m31s
+
+⚠ caffeinate can keep the Mac awake even with the lid closed.
+  Closing the lid overrides the others.
+
+Not shown: the display being on and recent input from "Apple Internal Keyboard / Trackpad".
+These block sleep only while someone is using the Mac.
+```
+
 ## Settings
 
 The report names only settings that can wake the Mac or keep it awake.
-`--settings` lists all of them, with what each one does and how it shows up
-in a report. These are the current values: macOS keeps no history, so a
-report on an older session shows today's settings.
+`--settings` (or `s` in the menu) lists all of them, with what each one does
+and how it shows up in a report. These are the current values: macOS keeps no
+history, so a report on an older session shows today's settings.
 
 ```
 % sleep-report --settings
