@@ -6,7 +6,7 @@ Reads (no root needed):
   pmset -g log        sleep/wake/dark-wake events, wake requests, assertions (~7 days)
   unified log         powerd lid open/close state (to catch "lid closed, never slept")
   powerlog database   per-process CPU and network (coverage is patchy: ~1-3 days)
-  pmset -g custom / sched / assertions   settings and current state
+  pmset -g custom / sched / assertions   settings and current state (no history)
 """
 
 import argparse
@@ -23,6 +23,7 @@ import sqlite3
 import statistics
 import subprocess
 import sys
+import textwrap
 import time
 from dataclasses import dataclass, field
 
@@ -880,23 +881,100 @@ def session_note(st):
 
 # ------------------------------------------------------------------ settings
 
-SETTING_ROWS = [
-    ("sleep", "system idle sleep, minutes (0 = never)"),
-    ("displaysleep", "display sleep, minutes"),
-    ("disksleep", "disk sleep, minutes"),
-    ("powernap", "dark wakes may run background work + network"),
-    ("womp", "wake for network access"),
-    ("tcpkeepalive", "keep network connections alive while asleep"),
-    ("networkoversleep", "network stays up during sleep"),
-    ("ttyskeepawake", "open terminal/SSH sessions block idle sleep"),
-    ("standby", "allow standby (deeper sleep) after a delay"),
-    ("hibernatemode", "3 = RAM stays powered + safety image on disk"),
-    ("lowpowermode", "Low Power Mode"),
-    ("powermode", "energy mode (0 auto/1 low/2 high)"),
-    ("Sleep On Power Button", "power button puts Mac to sleep"),
+ON = {"1": "on", "0": "off"}
+
+
+def _is(*vals):
+    return lambda v: v in vals
+
+
+# (key, short description, longer explanation or "", value names or None,
+#  flag: raw value -> True if it can wake the Mac or keep it awake)
+SETTINGS = [
+    ("sleep", "system idle sleep, minutes (0 = never)",
+     "How long the Mac sits idle before it sleeps on its own. Apps and system services "
+     "postpone this with power assertions (a report's \"Kept awake by\" section lists "
+     "them), so a short timer doesn't guarantee quick sleep. Closing a laptop's lid sleeps "
+     "it regardless of this timer, unless it's running closed with an external display or "
+     "something blocks lid sleep (see \"lid closed but never slept\" in reports).",
+     {"0": "never"}, _is("0")),
+    ("displaysleep", "display sleep, minutes (0 = never)",
+     "How long the Mac sits idle before the display turns off. This only turns off the "
+     "screen: the system stays awake until the sleep timer above runs out. Video playback "
+     "holds the display on with an assertion (\"keeps display on\" in reports).",
+     None, None),
+    ("disksleep", "spin down idle hard disks, minutes",
+     "Only affects spinning hard drives, e.g. an external backup disk. Internal SSDs "
+     "ignore it.", None, None),
+    ("powernap", "Power Nap: background work during sleep",
+     "While asleep, the Mac wakes briefly without turning on the display (a dark wake) to "
+     "fetch mail and calendar updates and sync iCloud, and when plugged in, to run Time "
+     "Machine backups. In reports these are dark wakes with background work and network "
+     "traffic while asleep. Turning it off cuts that activity but not every dark wake: "
+     "macOS still wakes for some maintenance and scheduled events.",
+     ON, _is("1")),
+    ("womp", "wake for network access",
+     "\"Wake for network access\" in System Settings: lets another device wake the Mac "
+     "over the network, e.g. to reach file sharing or screen sharing. Wakes it causes show "
+     "up in reports with a network cause.", ON, _is("1")),
+    ("tcpkeepalive", "keep network connections alive while asleep",
+     "Keeps network connections open during sleep so the Mac can still be reached, e.g. by "
+     "Find My and push notifications. Off saves a little power, but those features stop "
+     "working while the Mac sleeps.", ON, None),
+    ("networkoversleep", "network services shown during sleep",
+     "Changes how macOS presents shared network services while asleep. Not used on all "
+     "Macs, and Apple calls changing it unsupported.", ON, _is("1")),
+    ("ttyskeepawake", "terminal/SSH sessions in use block idle sleep",
+     "While a terminal session (a Terminal or iTerm window, an SSH login) has been used "
+     "within the sleep timer, the Mac won't idle-sleep. A session counts as idle once it's "
+     "been untouched longer than the sleep timer, so an open but unused terminal doesn't "
+     "block sleep forever. Has no effect on closing the lid.", ON, _is("1")),
+    ("proximitywake", "wake when your other Apple devices are nearby",
+     "On supported Macs, lets devices signed in to the same Apple Account (iPhone, Apple "
+     "Watch) wake the Mac when they come close. Can add dark wakes overnight if a phone "
+     "sits nearby.", ON, _is("1")),
+    ("acwake", "wake when the power source changes",
+     "Wakes the Mac when it's plugged in or unplugged.", ON, _is("1")),
+    ("lidwake", "wake when the lid opens", "", ON, None),
+    ("standby", "deeper sleep after a delay",
+     "After sleeping a while (standbydelayhigh or standbydelaylow, chosen by battery "
+     "level), the Mac copies memory to disk and powers memory off. That drains much less "
+     "battery but makes waking slower. Off means it stays in ordinary sleep all night, "
+     "which uses more power.", ON, _is("0")),
+    ("standbydelayhigh", "seconds asleep before standby, battery above threshold", "",
+     None, None),
+    ("standbydelaylow", "seconds asleep before standby, battery below threshold", "",
+     None, None),
+    ("highstandbythreshold", "battery % that picks between the two standby delays", "",
+     None, None),
+    ("autopoweroff", "low-power hibernation after a delay (older Macs)",
+     "Like standby: after autopoweroffdelay seconds asleep, the Mac writes memory to disk "
+     "and drops into a lower-power state. Waking takes longer.", ON, None),
+    ("autopoweroffdelay", "seconds asleep before autopoweroff", "", None, None),
+    ("hibernatemode", "0 RAM only · 3 RAM + disk copy · 25 disk only",
+     "What sleep does with memory. 0 (desktop default): memory stays powered and nothing "
+     "is written to disk, so a power loss loses open work. 3 (laptop default): memory "
+     "stays powered and a copy is written to disk, used only if the battery runs out. 25: "
+     "memory goes to disk and is powered off, for the least drain and the slowest wake. "
+     "With 3, standby can still power memory off later.", None, None),
+    ("hibernatefile", "where the disk copy of memory is written", "", None, None),
+    ("destroyfvkeyonstandby", "forget the FileVault key in standby",
+     "On: waking from standby asks for your password again.", ON, None),
+    ("powermode", "energy mode (0 automatic · 1 low power · 2 high power)",
+     "The energy mode from System Settings › Battery. 1 is Low Power Mode, which cuts "
+     "performance and background activity to save energy. 2 exists only on some Macs.",
+     None, None),
+    ("lowpowermode", "Low Power Mode",
+     "Cuts performance and background activity to save energy.", ON, None),
+    ("Sleep On Power Button", "a short press of the power button sleeps the Mac", "",
+     ON, None),
+    ("lessbright", "dim the display slightly on this power source", "", ON, None),
+    ("halfdim", "dim to half brightness before the display turns off", "", ON, None),
+    ("autorestart", "restart after a power failure", "", ON, None),
+    ("autorestartatconnect", "restart when power is connected", "", ON, None),
+    ("gpuswitch", "graphics (0 integrated · 1 discrete · 2 automatic)", "", None, None),
 ]
-ONOFF = {"powernap", "womp", "tcpkeepalive", "networkoversleep", "ttyskeepawake",
-         "standby", "lowpowermode", "Sleep On Power Button"}
+SETTING_INFO = {k: (short, long, names, flag) for k, short, long, names, flag in SETTINGS}
 
 
 def load_settings():
@@ -907,39 +985,104 @@ def load_settings():
             cur = "Battery" if "Battery" in line else ("AC" if "AC" in line else line.strip(": "))
             prof[cur] = {}
             continue
-        m = re.match(r"^\s+(.+?)\s{2,}(\S.*)$", line) or re.match(r"^\s+(\S+)\s+(\S.*)$", line)
-        if m and cur:
-            prof[cur][m.group(1).strip()] = m.group(2).strip()
+        parts = line.split()
+        if cur and len(parts) >= 2:  # values have no spaces; some keys do ("Sleep On Power Button")
+            prof[cur][" ".join(parts[:-1])] = parts[-1]
     return prof
 
 
-def render_settings(prof, bt_wakes):
-    """bt_wakes: (Bluetooth wakes, wakes from the shared Wi-Fi/Bluetooth chip)."""
-    cols = [c for c in ("AC", "Battery") if c in prof] or list(prof)
-    lines = ["Settings (pmset -g custom)"]
-    lines.append(f"  {'':<22}" + "".join(f"{c:<9}" for c in cols))
-    for key, desc in SETTING_ROWS:
-        vals = [prof[c].get(key) for c in cols]
-        if all(v is None for v in vals):
+def setting_cols(prof):
+    return [c for c in ("AC", "Battery") if c in prof] or list(prof)
+
+
+def show_value(key, v):
+    if v is None:
+        return "–"
+    names = SETTING_INFO.get(key, (None, None, None, None))[2]
+    return names.get(v, v) if names else v
+
+
+def flagged_settings(prof):
+    """Settings that can wake the Mac or keep it awake, as 'powernap on' strings;
+    a value set on only some power sources gets them in parentheses."""
+    cols = setting_cols(prof)
+    out = []
+    for key, _, _, _, flag in SETTINGS:
+        if not flag:
             continue
-        shown = []
-        for v in vals:
-            if v is None:
-                shown.append("–")
-            elif key in ONOFF and v in ("0", "1"):
-                shown.append("on" if v == "1" else "off")
-            else:
-                shown.append(v)
-        flag = "← " if (key == "powernap" and "on" in shown) or (
-            key == "ttyskeepawake" and "on" in shown) else "  "
-        lines.append(f"  {key:<22}" + "".join(f"{v:<9}" for v in shown) + f"{flag}{desc}")
-    bt, combo = bt_wakes
-    pad = 2 + 22 + 9 * len(cols)
-    lines.append(f"  {'Bluetooth wake':<22}" + "".join(f"{'?':<9}" for _ in cols) +
-                 f"  setting needs root; Bluetooth wakes this span: {bt}")
-    if combo:
-        lines.append(" " * (pad + 2) + f"+{combo} more from the shared Wi-Fi/Bluetooth chip")
-    return lines
+        hit = [c for c in cols if flag(prof[c].get(key))]
+        if not hit:
+            continue
+        vals = {show_value(key, prof[c].get(key)) for c in hit}
+        txt = f"{key} {'/'.join(sorted(vals))}"
+        if len(hit) < len(cols):
+            txt += f" ({', '.join(hit)})"
+        out.append(txt)
+    return out
+
+
+def settings_line(prof):
+    flags = flagged_settings(prof)
+    return (" · ".join(flags) if flags else "nothing unusual") + "  (see sleep-report --settings)"
+
+
+def power_source_now():
+    out = subprocess.run(["pmset", "-g", "ps"], capture_output=True, text=True).stdout
+    m = re.search(r"drawing from '([^']*)'", out)
+    if not m:
+        return None
+    return "Battery" if "Battery" in m.group(1) else ("AC" if "AC" in m.group(1) else m.group(1))
+
+
+def render_settings_page():
+    prof = load_settings()
+    if not prof:
+        return "no settings from `pmset -g custom`"
+    cols = setting_cols(prof)
+    now = power_source_now()
+    heads = [f"{c} (now)" if c == now and len(cols) > 1 else c for c in cols]
+    W = 9 if all(len(h) < 9 for h in heads) else max(len(h) for h in heads) + 1
+    wrap = lambda s: textwrap.wrap(s, 92, initial_indent=" " * 6, subsequent_indent=" " * 6)
+
+    L = ["Power settings (pmset -g custom)", ""]
+    L += textwrap.wrap(
+        "These are the settings as they are now. macOS keeps no history of them, so a "
+        "report on an earlier session can't tell whether they were different then. "
+        "← marks settings that can wake the Mac or keep it awake; reports list those "
+        "on their Settings line.", 94)
+    L.append("")
+    L.append((f"  {'':<22}" + "".join(f"{h:<{W}}" for h in heads)).rstrip())
+    keys = [k for k, *_ in SETTINGS if any(k in prof[c] for c in cols)]
+    extra = sorted({k for c in cols for k in prof[c]} - set(SETTING_INFO), key=str.lower)
+    for key in keys:
+        short, long, _, flag = SETTING_INFO[key]
+        raw = [prof[c].get(key) for c in cols]
+        mark = "← " if flag and any(flag(v) for v in raw) else "  "
+        shown = [show_value(key, v) for v in raw]
+        if any(len(v) >= W for v in shown):  # e.g. a file path: value, then text below
+            L.append(f"  {key:<22}" + " / ".join(dict.fromkeys(shown)))
+            L += wrap(short[0].upper() + short[1:] + (". " + long if long else "."))
+        else:
+            L.append(f"  {key:<22}" + "".join(f"{v:<{W}}" for v in shown) + f"{mark}{short}")
+            if long:
+                L += wrap(long)
+    L.append(f"  {'Bluetooth wake':<22}" + "".join(f"{'?':<{W}}" for _ in cols) +
+             "  Bluetooth devices may wake the Mac")
+    L += wrap("Reading this setting needs root, so it isn't shown. Wakes it causes appear "
+              "in a report's Wakes table as \"Bluetooth\", or \"Wi-Fi/Bluetooth chip\" when "
+              "the shared chip doesn't say which.")
+    if extra:
+        L.append("")
+        L.append("  other settings (no description)")
+        for key in extra:
+            L.append(f"  {key:<22}" + "".join(f"{show_value(key, prof[c].get(key)):<{W}}"
+                                              for c in cols))
+    b = blockers_now()
+    if b:
+        L.append("")
+        L += textwrap.wrap(f"Right now: idle sleep blocked by {b} (lid close overrides these)",
+                           94, subsequent_indent=" " * 11)
+    return "\n".join(L)
 
 
 def load_sched():
@@ -1177,7 +1320,7 @@ def render_full(model, st, verbose=False):
         L.append(f"  {'upcoming:':<16}none")
     L.append("")
 
-    L += render_settings(load_settings(), bt_counts(st.darkwakes))
+    L.append(f"{'Settings':<9}{settings_line(load_settings())}")
     if sp.end >= NOW - 60:
         b = blockers_now()
         if b:
@@ -1324,14 +1467,8 @@ def render_summary(model, stats):
     L.append("Upcoming scheduled wakes: " +
              ("; ".join(f"{fmt_t(t)} {who}" for t, _, who in sched) if sched else "none"))
     L.append("")
-    L += render_settings(load_settings(), bt_counts([w for st in stats for w in st.darkwakes]))
+    L.append(f"Settings: {settings_line(load_settings())}")
     return "\n".join(L)
-
-
-def bt_counts(darkwakes):
-    bt = sum(1 for _, c, _ in darkwakes if c == "Bluetooth")
-    combo = sum(1 for _, c, _ in darkwakes if c == "Wi-Fi/Bluetooth chip")
-    return bt, combo
 
 
 def render_list(model, sessions):
@@ -1442,7 +1579,9 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
                          per-process CPU time and Wi-Fi/wired bytes. Undocumented and
                          patchy: usually today plus a day or two, with gaps. Each report
                          says how much of the span it covers.
-  pmset -g custom/sched  settings and upcoming scheduled wakes (current values only).
+  pmset -g custom/sched  power settings (for AC and battery) and upcoming scheduled
+                         wakes. No history: these are today's values, even in a
+                         report on an older session.
 
 Not visible: where network traffic went (hosts), redacted <private> log fields,
 the Bluetooth-wake setting (shown instead as Bluetooth-caused wakes), anything
@@ -1464,6 +1603,8 @@ def main():
     g.add_argument("--session", metavar="N", help="session number(s) from --list, e.g. 2 or 1-3")
     g.add_argument("--list", action="store_true", help="list sessions and exit")
     g.add_argument("--sources", action="store_true", help="explain the data sources and exit")
+    g.add_argument("--settings", action="store_true",
+                   help="show all power settings with what each one does, and exit")
     ap.add_argument("--until", metavar="WHEN", help="window end for --since (default: now)")
     ap.add_argument("--no-lid", action="store_true", help="skip the unified-log lid lookup (faster, misses 'lid closed but awake')")
     ap.add_argument("-v", "--verbose", action="store_true", help="show raw wake reasons")
@@ -1471,6 +1612,9 @@ def main():
 
     if args.sources:
         print(SOURCES)
+        return
+    if args.settings:
+        print(render_settings_page())
         return
     if args.until and not args.since:
         ap.error("--until needs --since")

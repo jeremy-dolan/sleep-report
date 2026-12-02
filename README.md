@@ -8,6 +8,7 @@ sleep-report                 # list recent sleep sessions and pick one
 sleep-report --nights 3      # last three overnight sessions
 sleep-report --last 45m      # any window: --last, or --since/--until
 sleep-report --sources       # what data it reads, and its limits
+sleep-report --settings      # power settings and what each one does
 ```
 
 Python 3, standard library only, no root needed. Data comes from `pmset`, the
@@ -94,18 +95,31 @@ Scheduled wakes
   upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer
                   Sun 03/15 11:42  wake — acmd.alarm
 
-Settings (pmset -g custom)
-                        AC       Battery
-  sleep                 1        1          system idle sleep, minutes (0 = never)
-  displaysleep          10       3          display sleep, minutes
-  disksleep             10       10         disk sleep, minutes
-  powernap              on       on       ← dark wakes may run background work + network
-  womp                  off      off        wake for network access
-  tcpkeepalive          off      off        keep network connections alive while asleep
-  networkoversleep      off      off        network stays up during sleep
-  ttyskeepawake         on       on       ← open terminal/SSH sessions block idle sleep
-  standby               on       on         allow standby (deeper sleep) after a delay
-  hibernatemode         3        3          3 = RAM stays powered + safety image on disk
-  powermode             0        1          energy mode (0 auto/1 low/2 high)
-  Bluetooth wake        ?        ?          setting needs root; Bluetooth wakes this span: 0
+Settings powernap on · ttyskeepawake on  (see sleep-report --settings)
+```
+
+## Settings
+
+The report names only settings that can wake the Mac or keep it awake.
+`--settings` lists all of them, with what each one does and how it shows up
+in a report. These are the current values: macOS keeps no history, so a
+report on an older session shows today's settings.
+
+```
+% sleep-report --settings
+Power settings (pmset -g custom)
+
+These are the settings as they are now. macOS keeps no history of them, so a report on an
+earlier session can't tell whether they were different then. ← marks settings that can wake
+the Mac or keep it awake; reports list those on their Settings line.
+
+                        AC (now) Battery
+  …
+  powernap              on       on       ← Power Nap: background work during sleep
+      While asleep, the Mac wakes briefly without turning on the display (a dark wake) to
+      fetch mail and calendar updates and sync iCloud, and when plugged in, to run Time
+      Machine backups. In reports these are dark wakes with background work and network
+      traffic while asleep. Turning it off cuts that activity but not every dark wake: macOS
+      still wakes for some maintenance and scheduled events.
+  …
 ```
