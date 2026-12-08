@@ -218,7 +218,7 @@ def _lid_day(day, now):
         upto = j["upto"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if upto >= end.timestamp() - 1:
+    if upto >= min(end.timestamp(), now) - 1:  # finished day, or already topped up this run
         return cached
     q_start = dt.datetime.fromtimestamp(max(upto - 60, start.timestamp()))
     q_end = end if complete else dt.datetime.fromtimestamp(now)
@@ -1701,7 +1701,13 @@ def top_menu():
 
 def load_model(window_start=None, use_lid=True, quiet=False):
     prune_cache()
-    pm = load_pmset()
+    # today's lid lookup is never fully cached and `log show` costs ~0.75s even for a
+    # few minutes, so run it alongside pmset (~1.8s) instead of after it
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        today = ex.submit(_lid_day, lt(NOW).date(), NOW) if use_lid else None
+        pm = load_pmset()
+        if today:
+            today.result()
     if not pm.trans:
         raise SystemExit("no sleep/wake events found in `pmset -g log`")
     # a window needs the lid state from before it starts
