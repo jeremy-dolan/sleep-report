@@ -1470,28 +1470,44 @@ def battery_line(st):
     if not s:
         return "no readings"
     srcs = {src for _, src, _ in s}
-    p0 = st.batt_first_pct
     if srcs == {"AC"}:
         return f"on AC ({s[-1][2]}%)"
     d = st.drain
-    if "AC" in srcs:
-        name = {"AC": "AC", "Battery": "battery"}
-        steps = [f"on {name[s[0][1]]}"] + [
-            f"{name[src]} from {fmt_t(t, day=False)}"
-            for (_, p, _), (t, src, _) in zip(s, s[1:]) if src != p]
-        head = f"{p0}% → {s[-1][2]}%, " + ", then ".join(steps)
-        if d is None:
-            return head + " (under 1h on battery: drain not measured)"
-        r = st.battery_run
-        txt = (head + f"; on battery {fmt_t(r[0], day=False)}–{fmt_t(r[1], day=False)}: "
-               f"{r[2]}% → {r[3]}%")
-    else:
-        txt = f"{p0}% → {s[-1][2]}% on battery over {fmt_dur(st.dur)}"
+    note = "" if d is None else (" (pmset reports whole percents)" if d[1] else
+                                 f"  ⚠ high for sleep (> {HIGH_DRAIN:g}%/h)" if st.high_drain else "")
+    if "AC" not in srcs:
+        txt = f"{st.batt_first_pct}% → {s[-1][2]}% on battery over {fmt_dur(st.dur)}"
         if d is None:
             return txt + " (too short to measure drain)"
-    note = (" (pmset reports whole percents)" if d[1] else
-            f"  ⚠ high for sleep (> {HIGH_DRAIN:g}%/h)" if st.high_drain else "")
-    return f"{txt} · {fmt_rate(d)}{note}"
+        return f"{txt} · {fmt_rate(d)}{note}"
+    # each stretch on one power source, with its own percentages, so a drop on
+    # battery isn't read as happening on AC
+    runs = []  # [src, start, first usable reading's time, pcts]
+    for t, src, p in s:
+        if not runs or runs[-1][0] != src:
+            runs.append([src, t, None, []])
+        if p is not None:
+            if runs[-1][2] is None:
+                runs[-1][2] = t
+            runs[-1][3].append(p)
+    r = st.battery_run
+    name = {"AC": "AC", "Battery": "battery"}
+    parts = []
+    for i, (src, t, tk, ps) in enumerate(runs):
+        txt = f"on {name[src]}" if i == 0 else f"{name[src]} from {fmt_t(t, day=False)}"
+        longest = (d is not None and src == "Battery" and tk is not None
+                   and max(tk, st.span.start) == r[0])
+        if longest:
+            ps = [r[2], r[3]]
+        if ps:
+            txt += f" at {ps[0]}%" if ps[0] == ps[-1] else f": {ps[0]}% → {ps[-1]}%"
+        if longest:
+            txt += f" over {fmt_dur(r[1] - r[0])} · {fmt_rate(d)}{note}"
+        parts.append(txt)
+    line = ", then ".join(parts)
+    if d is None:
+        line += " (under 1h on battery: drain not measured)"
+    return line
 
 
 def render_summary(model, stats):
