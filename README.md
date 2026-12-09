@@ -32,12 +32,12 @@ Sessions since Sun 03/08 00:27:
    #  start           end              duration  asleep  wakes  note
    1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
    2  Sat 03/14 00:41 Sat 03/14 08:50     8h08m    100%     25
-   3  Fri 03/13 19:39 Fri 03/13 22:39     3h00m     95%     13
+   3  Fri 03/13 19:39 Fri 03/13 22:39     3h00m     71%     13  ⚠ awake 47m lid closed
    4  Fri 03/13 10:36 Fri 03/13 14:45     4h09m     99%     12
    5  Fri 03/13 02:33 Fri 03/13 09:10     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
    6  Thu 03/12 19:43 Thu 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
    7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
-   8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28
+   8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28  ⚠ battery drain 3.1%/h
 Report on which? [1]  (e.g. 2 · 1-3 · 2,4 · all) 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
@@ -50,7 +50,7 @@ Ended    lid opened
    → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.
 
 Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h37m (100%)
-Battery  80% → 80%, on AC, then battery from 09:10 (under 1h on battery: drain not measured)
+Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m · 5.6%/h
 
 Timeline 02    03    04    05    06    07    08    09
          ████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████
@@ -60,9 +60,9 @@ Wakes    none
 
 Kept awake by (sleep blockers while awake with the lid closed)
   process       kind               what                                     starts
-  firefox       keeps display on   video-playing                             3,011
   WindowServer  user activity      HID input from "USB Receiver"             2,328
   WindowServer  blocks ALL sleep   WindowServer.DMGrace                      2,328
+  firefox       keeps display on   video-playing                             1,204
   also held (started earlier):
     AddressBookSourceSync: Address Book Source Sync
     Claude: Electron
