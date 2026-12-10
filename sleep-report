@@ -265,7 +265,7 @@ def load_lid(t0, t1, quiet=False):
                 if not os.path.exists(os.path.join(CACHE, f"lid-{d.isoformat()}.json"))]
     if uncached and not quiet:
         warn(f"reading lid events from the unified log for {len(uncached)} days "
-             f"(cached after the first run)…")
+             f"(cached after the first run)...")
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         parts = list(ex.map(lambda d: _lid_day(d, NOW), days))
     rows = sorted(r for part in parts for r in part)
@@ -447,7 +447,7 @@ def norm_name(a):
         return m.group(1)
     n = re.sub(r"^DASActivity:\d+:", "", n)
     n = re.sub(r"NSURLSessionTask [0-9A-F-]{36}( \(PowerNap\))?", "network transfer", n)
-    n = re.sub(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", "…", n)
+    n = re.sub(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", "...", n)
     n = re.sub(r"^com\.apple\.", "", n)
     return n[:58]
 
@@ -1296,7 +1296,7 @@ def render_full(model, st, verbose=False):
             for s in steady[:6]:
                 L.append(f"    {s[:76]}")
             if len(steady) > 6:
-                L.append(f"    … {len(steady) - 6} more")
+                L.append(f"    ... {len(steady) - 6} more")
         L.append("")
 
     # background work in dark wakes
@@ -1695,10 +1695,10 @@ def ask_window(bg):
     first = bg.get().pm.first
     pl = [f"{fmt_t(a)} – " + ("now" if b >= NOW - 7200 else fmt_t(b)) for a, b in powerlog_ranges()]
     print("Report on a time window")
-    print("  last …     3h · 45m · 2d")
-    print("  since …    07:30 · thu 18:00 · yesterday 22:00 · 12/08 09:00")
+    print("  last ...   3h · 45m · 2d")
+    print("  since ...  07:30 · thu 18:00 · yesterday 22:00 · 12/08 09:00")
     print()
-    print("  data on hand")
+    print("  available data")
     print(f"    sleep and wakes   {fmt_t(first)} – now")
     for i, r in enumerate(pl or ["none"]):
         print(f"    {'CPU and network' if i == 0 else '':<18}{r}")
@@ -1791,7 +1791,7 @@ class Background:
 
     def get(self):
         if not self.done.is_set():
-            warn("gathering sleep data…")
+            warn("gathering sleep data...")
             self.done.wait()
         if self.error:
             raise self.error

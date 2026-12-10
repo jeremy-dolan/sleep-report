@@ -71,7 +71,7 @@ Kept awake by (sleep blockers while awake with the lid closed)
     coreaudiod: audio stream
     coreaudiod: audio → USB-C Dock Audio
     coreaudiod: audio → USB Speakers
-    … 7 more
+    ... 7 more
 
 CPU (minutes; powerlog covers 100% of this span)
   process                          total
@@ -139,12 +139,12 @@ earlier session can't tell whether they were different then. ← marks settings 
 the Mac or keep it awake; reports list those on their Settings line.
 
                         AC (now) Battery
-  …
+  ...
   powernap              on       on       ← Power Nap: background work during sleep
       While asleep, the Mac wakes briefly without turning on the display (a dark wake) to
       fetch mail and calendar updates and sync iCloud, and when plugged in, to run Time
       Machine backups. In reports these are dark wakes with background work and network
       traffic while asleep. Turning it off cuts that activity but not every dark wake: macOS
       still wakes for some maintenance and scheduled events.
-  …
+  ...
 ```
