@@ -593,6 +593,30 @@ def powerlog_query(t0, t1):
     return cpu, net, cover
 
 
+def powerlog_ranges(gap=7200):
+    """Stretches of time the powerlog databases cover, as [start, end] pairs;
+    breaks of more than `gap` seconds between databases split them. Gaps inside
+    one database don't show here (each report gives its own coverage)."""
+    spans = []
+    for f in powerlog_dbs():
+        try:
+            con = sqlite3.connect(f"file:{f}?immutable=1", uri=True)
+            r = con.execute("select min(timestamp), max(timestampEnd) "
+                            "from PLCoalitionAgent_EventInterval_CoalitionInterval").fetchone()
+            con.close()
+        except sqlite3.Error:
+            continue
+        if r[0] and r[1]:
+            spans.append(r)
+    out = []
+    for a, b in sorted(spans):
+        if out and a - out[-1][1] < gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
 def covered_secs(intervals, a, b):
     tot, cur_s, cur_e = 0, None, None
     for s, e in sorted((max(s, a), min(e, b)) for s, e in intervals):
@@ -1665,13 +1689,23 @@ MENU = """sleep-report
   q      quit"""
 
 
-def ask_window():
+def ask_window(bg):
     """Prompt for a window as --last or --since would take it: (start, label),
     or None to go back to the menu."""
-    print("  a duration means the last 3h, 2d…; a time means since thu 18:00, 07:30…")
+    first = bg.get().pm.first
+    pl = [f"{fmt_t(a)} – " + ("now" if b >= NOW - 7200 else fmt_t(b)) for a, b in powerlog_ranges()]
+    print("Report on a time window, ending now")
+    print("  last …     3h · 45m · 2d")
+    print("  since …    07:30 · thu 18:00 · yesterday 22:00 · 12/08 09:00")
+    print()
+    print("  data on hand")
+    print(f"    sleep and wakes   {fmt_t(first)} – now")
+    for i, r in enumerate(pl or ["none"]):
+        print(f"    {'CPU and network' if i == 0 else '':<18}{r}")
+    print()
     while True:
         try:
-            s = input("Window [Enter = back]: ").strip()
+            s = input("Last or since [Enter = back]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return None
@@ -1681,8 +1715,8 @@ def ask_window():
             if re.match(r"^\d+(?:\.\d+)?\s*[mhd]$", s.lower()):
                 return NOW - parse_dur(s), f"last {s}"
             a = parse_when(s)
-        except SystemExit as e:  # the parsers exit with a usage hint
-            print(f"  {e}")
+        except SystemExit:  # the parser's own hint lists only time formats
+            print(f"  not a duration or a time: {s!r}")
             continue
         if a >= NOW:
             print("  that's in the future")
@@ -1690,7 +1724,7 @@ def ask_window():
         return a, f"since {s}"
 
 
-def top_menu():
+def top_menu(bg):
     """'sessions', (window start, label), or None when the choice printed its own
     view or the user quit."""
     while True:
@@ -1706,7 +1740,7 @@ def top_menu():
             print(f"  not an option: {c}")
         print()
         if c == "w":
-            win = ask_window()
+            win = ask_window(bg)
             print()
             if win:
                 return win
@@ -1811,7 +1845,7 @@ def main():
     if interactive and a is None and not (args.nights or args.session or args.list):
         # the menu shows at once; sessions (~3s of pmset/log reads) load behind it
         bg = Background(lambda: load_model(None, not args.no_lid, quiet=True))
-        choice = top_menu()
+        choice = top_menu(bg)
         if choice is None:
             return
         model = bg.get()  # covers all of the pmset log, so any window fits
