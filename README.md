@@ -23,8 +23,8 @@ A night when a USB receiver kept a closed laptop awake:
 % sleep-report
 sleep-report
   Enter  report on recent sleep sessions
-  b      sleep blockers right now
-  s      power settings
+  b      view current sleep blockers
+  s      view power settings
   q      quit
 Choice [Enter]:
 
@@ -98,8 +98,6 @@ Scheduled wakes
   fired in span:  none
   upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer
                   Sun 03/15 11:42  wake — acmd.alarm
-
-Settings powernap on · ttyskeepawake on  (see sleep-report --settings)
 ```
 
 ## Sleep blockers right now

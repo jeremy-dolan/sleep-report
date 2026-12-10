@@ -1004,30 +1004,6 @@ def show_value(key, v):
     return names.get(v, v) if names else v
 
 
-def flagged_settings(prof):
-    """Settings that can wake the Mac or keep it awake, as 'powernap on' strings;
-    a value set on only some power sources gets them in parentheses."""
-    cols = setting_cols(prof)
-    out = []
-    for key, _, _, _, flag in SETTINGS:
-        if not flag:
-            continue
-        hit = [c for c in cols if flag(prof[c].get(key))]
-        if not hit:
-            continue
-        vals = {show_value(key, prof[c].get(key)) for c in hit}
-        txt = f"{key} {'/'.join(sorted(vals))}"
-        if len(hit) < len(cols):
-            txt += f" ({', '.join(hit)})"
-        out.append(txt)
-    return out
-
-
-def settings_line(prof):
-    flags = flagged_settings(prof)
-    return (" · ".join(flags) if flags else "nothing unusual") + "  (see sleep-report --settings)"
-
-
 def power_source_now():
     out = subprocess.run(["pmset", "-g", "ps"], capture_output=True, text=True).stdout
     m = re.search(r"drawing from '([^']*)'", out)
@@ -1400,9 +1376,6 @@ def render_full(model, st, verbose=False):
         L.append(f"  {'upcoming:' if i == 0 else '':<16}{fmt_t(t)}  {kind} — {who}")
     if not sched:
         L.append(f"  {'upcoming:':<16}none")
-    L.append("")
-
-    L.append(f"{'Settings':<9}{settings_line(load_settings())}")
     return "\n".join(L)
 
 
@@ -1560,8 +1533,6 @@ def render_summary(model, stats):
     sched = load_sched()
     L.append("Upcoming scheduled wakes: " +
              ("; ".join(f"{fmt_t(t)} {who}" for t, _, who in sched) if sched else "none"))
-    L.append("")
-    L.append(f"Settings: {settings_line(load_settings())}")
     return "\n".join(L)
 
 
@@ -1688,8 +1659,8 @@ older than ~7 days."""
 
 MENU = """sleep-report
   Enter  report on recent sleep sessions
-  b      sleep blockers right now
-  s      power settings
+  b      view current sleep blockers
+  s      view power settings
   q      quit"""
 
 
