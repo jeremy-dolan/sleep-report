@@ -96,8 +96,6 @@ Network (Wi-Fi + wired)
   * share used while asleep (sleep + dark wakes); approximate, since
     powerlog buckets are ~30 min while the Mac sleeps
 
-Sleep depth  n/a (no wakes from sleep in this span)
-
 Scheduled wakes
   fired in span:  none
   upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer

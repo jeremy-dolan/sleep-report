@@ -1262,6 +1262,10 @@ def render_full(model, st, verbose=False):
             for s, names in st.long_dark:
                 ran = ", ".join(names) if names else "?"
                 L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  ran: {ran}")
+    # Apple Silicon sleeps in Deep Idle; flag anything deeper (standby, hibernate)
+    deeper = {k: n for k, n in st.depths.items() if k != "Deep Idle"}
+    if deeper:
+        L.append("  ⚠ woke from " + ", ".join(f"{k} ({n}×)" for k, n in deeper.items()))
     L.append("")
 
     asserts = model.asserts_in(sp.start, sp.end)
@@ -1378,16 +1382,6 @@ def render_full(model, st, verbose=False):
         L.append("  * share used while asleep (sleep + dark wakes); approximate, since")
         L.append("    powerlog buckets are ~30 min while the Mac sleeps")
         L.append("")
-
-    # sleep depth
-    if st.depths:
-        dep = " · ".join(f"{n}× from {k}" for k, n in st.depths.most_common())
-        other = [k for k in st.depths if k != "Deep Idle"]
-        L.append(f"{'Sleep depth':<13}{dep}")
-        L.append(f"{'':<13}standby/hibernate: " + (", ".join(other) if other else "never entered"))
-    else:
-        L.append(f"{'Sleep depth':<13}n/a (no wakes from sleep in this span)")
-    L.append("")
 
     # scheduled wakes
     fired = collections.Counter(req for _, _, req in st.darkwakes if req)
