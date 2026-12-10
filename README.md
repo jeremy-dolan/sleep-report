@@ -73,28 +73,26 @@ Kept awake by (sleep blockers while awake with the lid closed)
     … 7 more
 
 CPU (minutes; powerlog covers 100% of this span)
-  process                          total   asleep*
-  Firefox                          177.1        0%
-  WindowServer                      93.4        0%
-  kernel_task                       43.6        0%
-  AmbientDisplayAgent               36.5        0%
-  UTM                               32.9        0%
-  airportd                          28.2        0%
-  notificationcenterui.agent        25.9        0%
-  iTerm2                            17.4        0%
+  process                          total
+  Firefox                          177.1
+  WindowServer                      93.4
+  kernel_task                       43.6
+  AmbientDisplayAgent               36.5
+  UTM                               32.9
+  airportd                          28.2
+  notificationcenterui.agent        25.9
+  iTerm2                            17.4
 
 Network (Wi-Fi + wired)
-  process                               in       out   asleep*
-  Firefox                         118.9 MB  410.6 MB        0%
-  Claude                           28.8 MB  109.1 MB        0%
-  FeatureAccessAgent               52.8 MB   72.0 MB        0%
-  datausage.dns.multicast          18.3 MB    4.2 MB        0%
-  netbiosd                          7.8 MB    3.8 MB        0%
-  Dropbox                           3.2 MB    7.5 MB        0%
-  rapportd                          202 KB    3.3 MB        0%
-  usbmuxd                           1.6 MB    1.7 MB        0%
-  * share used while asleep (sleep + dark wakes); approximate, since
-    powerlog buckets are ~30 min while the Mac sleeps
+  process                               in       out
+  Firefox                         118.9 MB  410.6 MB
+  Claude                           28.8 MB  109.1 MB
+  FeatureAccessAgent               52.8 MB   72.0 MB
+  datausage.dns.multicast          18.3 MB    4.2 MB
+  netbiosd                          7.8 MB    3.8 MB
+  Dropbox                           3.2 MB    7.5 MB
+  rapportd                          202 KB    3.3 MB
+  usbmuxd                           1.6 MB    1.7 MB
 
 Scheduled wakes
   fired in span:  none
