@@ -23,6 +23,7 @@ A night when a USB receiver kept a closed laptop awake:
 % sleep-report
 sleep-report
   Enter  report on recent sleep sessions
+  w      report on a time window
   b      view current sleep blockers
   s      view power settings
   q      quit

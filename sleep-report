@@ -1659,29 +1659,63 @@ older than ~7 days."""
 
 MENU = """sleep-report
   Enter  report on recent sleep sessions
+  w      report on a time window
   b      view current sleep blockers
   s      view power settings
   q      quit"""
 
 
-def top_menu():
-    """True = go on to sessions. The other choices print their view and end the run."""
-    print(MENU)
+def ask_window():
+    """Prompt for a window as --last or --since would take it: (start, label),
+    or None to go back to the menu."""
+    print("  a duration means the last 3h, 2d…; a time means since thu 18:00, 07:30…")
     while True:
         try:
-            c = input("Choice [Enter]: ").strip().lower()
+            s = input("Window [Enter = back]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
-            return False
-        if c in ("", "b", "s", "q"):
-            break
-        print(f"  not an option: {c}")
-    print()
-    if c == "b":
-        print(render_blockers())
-    elif c == "s":
-        print(render_settings_page())
-    return c == ""
+            return None
+        if not s:
+            return None
+        try:
+            if re.match(r"^\d+(?:\.\d+)?\s*[mhd]$", s.lower()):
+                return NOW - parse_dur(s), f"last {s}"
+            a = parse_when(s)
+        except SystemExit as e:  # the parsers exit with a usage hint
+            print(f"  {e}")
+            continue
+        if a >= NOW:
+            print("  that's in the future")
+            continue
+        return a, f"since {s}"
+
+
+def top_menu():
+    """'sessions', (window start, label), or None when the choice printed its own
+    view or the user quit."""
+    while True:
+        print(MENU)
+        while True:
+            try:
+                c = input("Choice [Enter]: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return None
+            if c in ("", "w", "b", "s", "q"):
+                break
+            print(f"  not an option: {c}")
+        print()
+        if c == "w":
+            win = ask_window()
+            print()
+            if win:
+                return win
+            continue
+        if c == "b":
+            print(render_blockers())
+        elif c == "s":
+            print(render_settings_page())
+        return "sessions" if c == "" else None
 
 
 def load_model(window_start=None, use_lid=True, quiet=False):
@@ -1735,8 +1769,8 @@ def main():
     ap = argparse.ArgumentParser(
         description="Report macOS sleep and wake activity (dark wakes, wake causes, "
                     "sleep blockers, and per-process CPU and network).",
-        epilog="With no options in a terminal, shows a menu: recent sleep sessions, sleep "
-               "blockers right now, or power settings.")
+        epilog="With no options in a terminal, shows a menu: recent sleep sessions, a time "
+               "window, sleep blockers right now, or power settings.")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--last", metavar="DUR", help="fixed window ending now, e.g. 45m, 3h, 2d")
     g.add_argument("--since", metavar="WHEN", help="window start: '2026-11-26 23:00', 'thu 18:00', 'yesterday 22:00', '07:30'")
@@ -1769,6 +1803,7 @@ def main():
     if args.last or args.since:
         a = NOW - parse_dur(args.last) if args.last else parse_when(args.since)
         b = parse_when(args.until) if args.until else NOW
+        label = f"last {args.last}" if args.last else f"since {args.since}"
         if b <= a:
             raise SystemExit("window end is before its start")
 
@@ -1776,9 +1811,12 @@ def main():
     if interactive and a is None and not (args.nights or args.session or args.list):
         # the menu shows at once; sessions (~3s of pmset/log reads) load behind it
         bg = Background(lambda: load_model(None, not args.no_lid, quiet=True))
-        if not top_menu():
+        choice = top_menu()
+        if choice is None:
             return
-        model = bg.get()
+        model = bg.get()  # covers all of the pmset log, so any window fits
+        if choice != "sessions":
+            (a, label), b = choice, NOW
     else:
         model = load_model(a, not args.no_lid)
     pm = model.pm
@@ -1786,7 +1824,7 @@ def main():
     if a is not None:
         if a < pm.first:
             warn(f"note: pmset log only goes back to {fmt_t(pm.first)}")
-        sp = Span(a, b, f"window start ({'last ' + args.last if args.last else 'since ' + args.since})",
+        sp = Span(a, b, f"window start ({label})",
                   "now" if b >= NOW - 60 else "window end", is_session=False)
         print(render_full(model, compute(model, sp), args.verbose))
         return
