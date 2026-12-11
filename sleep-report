@@ -1726,17 +1726,27 @@ def render_summary(model, stats):
     return "\n".join(L)
 
 
-def render_list(model, sessions):
-    L = [f"Sessions since {fmt_t(model.pm.first)}:",
+SHORT_SESSION = 3600  # the session list leaves out sleeps this short unless asked
+
+
+def render_list(model, sessions, short=False):
+    """(listing, rows, number left out). Numbers count only the listed sessions,
+    newest first. Short sessions are listed anyway if there is nothing else."""
+    stats = [compute(model, sp) for sp in reversed(sessions)]
+    if not short and all(st.dur <= SHORT_SESSION for st in stats):
+        short = True
+    shown = [st for st in stats if short or st.dur > SHORT_SESSION]
+    L = [f"Sleep sessions{'' if short else f' >{SHORT_SESSION // 3600}h'} "
+         f"since {fmt_t(model.pm.first)}:",
          f"  {'#':>2}  {'start':<16}{'end':<16}{'duration':>9}{'asleep':>8}{'wakes':>7}  note"]
     rows = []
-    for i, sp in enumerate(reversed(sessions), 1):
-        st = compute(model, sp)
+    for i, st in enumerate(shown, 1):
+        sp = st.span
         rows.append((i, sp, st))
         end = "now" if sp.ended == "ongoing" else fmt_t(sp.end)
         L.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_hm(st.dur):>9}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
-    return "\n".join(L), rows
+    return "\n".join(L), rows, len(stats) - len(shown)
 
 
 # -------------------------------------------------------------------- input
@@ -1983,13 +1993,15 @@ def main():
     g.add_argument("--since", metavar="WHEN", help="window start: '2026-11-26 23:00', 'thu 18:00', 'yesterday 22:00', '07:30'")
     g.add_argument("--nights", type=int, metavar="N", help="last N overnight sessions (>4h, overlapping 02:00–05:00)")
     g.add_argument("--session", metavar="N", help="session number(s) from --list, e.g. 2 or 1-3")
-    g.add_argument("--list", action="store_true", help="list sessions and exit")
+    g.add_argument("--list", action="store_true", help="list sessions over 1h and exit")
     g.add_argument("--sources", action="store_true", help="explain the data sources and exit")
     g.add_argument("--settings", action="store_true",
                    help="show all power settings with what each one does, and exit")
     g.add_argument("--blockers", action="store_true",
                    help="show what is blocking sleep right now, and exit")
     ap.add_argument("--until", metavar="WHEN", help="window end for --since (default: now)")
+    ap.add_argument("--all", action="store_true",
+                    help="with --list or --session: include sessions under 1h (renumbers them)")
     ap.add_argument("--no-lid", action="store_true", help="skip the unified-log lid lookup (faster, misses 'lid closed but awake')")
     ap.add_argument("-v", "--verbose", action="store_true", help="show raw wake reasons")
     args = ap.parse_args()
@@ -2049,9 +2061,11 @@ def main():
               else render_summary(model, stats))
         return
 
-    listing, rows = render_list(model, sessions)
+    listing, rows, hidden = render_list(model, sessions, args.all)
     if args.list:
         print(listing)
+        if hidden:
+            print(f"  ({hidden} under 1h not listed: --list --all)")
         return
 
     if args.session:
@@ -2060,13 +2074,24 @@ def main():
         except ValueError as e:
             raise SystemExit(f"bad session number: {e} (see --list)")
     elif interactive:
-        print(listing)
+        def show():
+            print(listing)
+            print()
+            print("Report on one session (2), a range (1-3), a few (2,4), or all of them.")
+            if hidden:
+                print(f'Type "short" to also list the {hidden} sleeps under 1h.')
+        show()
         while True:
             try:
-                s = input("Report on which? [1]  (e.g. 2 · 1-3 · 2,4 · all) ")
+                s = input("Sessions [1]: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 print()
                 return
+            if s == "short" and hidden:
+                listing, rows, hidden = render_list(model, sessions, True)
+                print()
+                show()
+                continue
             try:
                 picks = parse_pick(s, len(rows))
                 break

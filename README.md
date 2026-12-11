@@ -30,7 +30,7 @@ sleep-report
   q      quit
 Choice [Enter]:
 
-Sessions since Sun 03/08 00:27:
+Sleep sessions >1h since Sun 03/08 00:27:
    #  start           end              duration  asleep  wakes  note
    1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
    2  Sat 03/14 00:41 Sat 03/14 08:50     8h08m    100%     25
@@ -40,7 +40,9 @@ Sessions since Sun 03/08 00:27:
    6  Thu 03/12 19:43 Thu 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
    7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
    8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28  ⚠ battery drain 3.1%/h
-Report on which? [1]  (e.g. 2 · 1-3 · 2,4 · all) 5
+
+Report on one session (2), a range (1-3), a few (2,4), or all of them.
+Sessions [1]: 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
 Began    lid closed — did not sleep
