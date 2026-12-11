@@ -22,7 +22,7 @@ A night when a USB receiver kept a closed laptop awake:
 
 ```
 % sleep-report
-Sleep sessions >1h since Sun 03/08 00:27:
+Sleep sessions >1h since Sun 03/08 00:00:
    #  start           end              duration  asleep  wakes  note
    8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28  ⚠ battery drain 3.1%/h
    7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
@@ -102,7 +102,7 @@ Scheduled wakes
 
 ## Sleep blockers right now
 
-`--blockers` (or `b` at the session prompt) shows what is blocking sleep at this moment,
+`--blockers` (or `b` in the menu) shows what is blocking sleep at this moment,
 how long each blocker has been held, and when it lets go. It leaves out
 blockers that exist only because someone is using the Mac, and says so at the
 bottom.
@@ -125,7 +125,7 @@ These block sleep only while someone is using the Mac.
 ## Settings
 
 The report names only settings that can wake the Mac or keep it awake.
-`--settings` (or `s` at the session prompt) lists all of them, with what each one does
+`--settings` (or `s` in the menu) lists all of them, with what each one does
 and how it shows up in a report. These are the current values: macOS keeps no
 history, so a report on an older session shows today's settings.
 
