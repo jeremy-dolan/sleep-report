@@ -26,7 +26,6 @@ import statistics
 import subprocess
 import sys
 import textwrap
-import threading
 import time
 from dataclasses import dataclass, field
 
@@ -1730,8 +1729,9 @@ SHORT_SESSION = 3600  # the session list leaves out sleeps this short unless ask
 
 
 def render_list(model, sessions, short=False):
-    """(listing, rows, number left out). Numbers count only the listed sessions,
-    newest first. Short sessions are listed anyway if there is nothing else."""
+    """(listing, rows, number left out). Oldest first, so the newest sits by the
+    prompt, but numbered from the newest (#1), counting only the listed sessions.
+    Short sessions are listed anyway if there is nothing else."""
     stats = [compute(model, sp) for sp in reversed(sessions)]
     if not short and all(st.dur <= SHORT_SESSION for st in stats):
         short = True
@@ -1739,14 +1739,14 @@ def render_list(model, sessions, short=False):
     L = [f"Sleep sessions{'' if short else f' >{SHORT_SESSION // 3600}h'} "
          f"since {fmt_t(model.pm.first)}:",
          f"  {'#':>2}  {'start':<16}{'end':<16}{'duration':>9}{'asleep':>8}{'wakes':>7}  note"]
-    rows = []
+    rows, lines = [], []
     for i, st in enumerate(shown, 1):
         sp = st.span
         rows.append((i, sp, st))
         end = "now" if sp.ended == "ongoing" else fmt_t(sp.end)
-        L.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_hm(st.dur):>9}"
-                 f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
-    return "\n".join(L), rows, len(stats) - len(shown)
+        lines.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_hm(st.dur):>9}"
+                     f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
+    return "\n".join(L + lines[::-1]), rows, len(stats) - len(shown)
 
 
 # -------------------------------------------------------------------- input
@@ -1861,18 +1861,16 @@ older than ~14 days."""
 
 # --------------------------------------------------------------------- main
 
-MENU = """sleep-report
-  Enter  report on recent sleep sessions
-  w      report on a time window
-  b      view current sleep blockers
-  s      view power settings
-  q      quit"""
+OPTIONS = """  w  report on a time window
+  b  view current sleep blockers
+  s  view power settings
+  q  quit"""
 
 
-def ask_window(bg):
+def ask_window(model):
     """Prompt for a window as --last or --since would take it: (start, label),
-    or None to go back to the menu."""
-    first = bg.get().pm.first
+    or None to go back to the session list."""
+    first = model.pm.first
     pl = [f"{fmt_t(a)} – " + ("now" if b >= NOW - 7200 else fmt_t(b)) for a, b in powerlog_ranges()]
     print("Report on a time window")
     print("  last ...   3h · 45m · 2d")
@@ -1904,32 +1902,68 @@ def ask_window(bg):
         return a, f"since {s}"
 
 
-def top_menu(bg):
-    """'sessions', (window start, label), or None when the choice printed its own
-    view or the user quit."""
+def start_screen(model, sessions, verbose, short=False):
+    """With no options in a terminal: the session list, and one prompt that takes
+    session numbers or one of the other views."""
+    listing, rows, hidden = render_list(model, sessions, short)
+    show = True
     while True:
-        print(MENU)
-        while True:
-            try:
-                c = input("Choice [Enter]: ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return None
-            if c in ("", "w", "b", "s", "q"):
-                break
-            print(f"  not an option: {c}")
-        print()
+        if show:
+            print(listing)
+            print()
+            print('Report on one session (2), a range (1-3), a few (2,4), or "all".')
+            if hidden:
+                print(f"  m  list more: the {hidden} sleeps under 1h")
+            print(OPTIONS)
+            show = False
+        try:
+            c = input("Choice [1]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if c == "q":
+            return
+        if c == "m" and hidden:
+            listing, rows, hidden = render_list(model, sessions, True)
+            print()
+            show = True
+            continue
+        if c in ("b", "s"):
+            print()
+            print(render_blockers() if c == "b" else render_settings_page())
+            return
         if c == "w":
-            win = ask_window(bg)
+            print()
+            win = ask_window(model)
             print()
             if win:
-                return win
+                report_window(model, win[0], NOW, win[1], verbose)
+                return
+            show = True
             continue
-        if c == "b":
-            print(render_blockers())
-        elif c == "s":
-            print(render_settings_page())
-        return "sessions" if c == "" else None
+        try:
+            picks = parse_pick(c, len(rows))
+            break
+        except ValueError as e:
+            print(f"  not a session number or option: {e}")
+    print()
+    report_sessions(model, rows, picks, verbose)
+
+
+def report_window(model, a, b, label, verbose):
+    if a < model.pm.first:
+        warn(f"note: sleep data only goes back to {fmt_t(model.pm.first)}")
+    sp = Span(a, b, f"window start ({label})",
+              "now" if b >= NOW - 60 else "window end", is_session=False)
+    print(render_full(model, compute(model, sp), verbose))
+
+
+def report_sessions(model, rows, picks, verbose):
+    chosen = sorted((rows[i - 1][2] for i in picks), key=lambda st: st.span.start)
+    if len(chosen) == 1:
+        print(render_full(model, chosen[0], verbose))
+    else:
+        print(render_summary(model, chosen))
 
 
 def load_model(window_start=None, use_lid=True, quiet=False):
@@ -1956,38 +1990,12 @@ def load_model(window_start=None, use_lid=True, quiet=False):
     return Model(pm, segs, lid, lid_ok)
 
 
-class Background:
-    """Run fn on a daemon thread, so quitting from the menu doesn't wait for it."""
-
-    def __init__(self, fn):
-        self.result = self.error = None
-        self.done = threading.Event()
-        threading.Thread(target=self._run, args=(fn,), daemon=True).start()
-
-    def _run(self, fn):
-        try:
-            self.result = fn()
-        except BaseException as e:
-            self.error = e
-        finally:
-            self.done.set()
-
-    def get(self):
-        if not self.done.is_set():
-            warn("gathering sleep data...")
-            self.done.wait()
-        if self.error:
-            raise self.error
-        return self.result
-
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Report macOS sleep and wake activity (dark wakes, wake causes, "
                     "sleep blockers, and per-process CPU and network).",
-        epilog="With no options in a terminal, shows a menu: recent sleep sessions, a time "
-               "window, sleep blockers right now, or power settings.")
+        epilog="With no options in a terminal, lists recent sleep sessions to pick from, "
+               "with options for a time window, sleep blockers right now, or power settings.")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--last", metavar="DUR", help="fixed window ending now, e.g. 45m, 3h, 2d")
     g.add_argument("--since", metavar="WHEN", help="window start: '2026-11-26 23:00', 'thu 18:00', 'yesterday 22:00', '07:30'")
@@ -2026,31 +2034,21 @@ def main():
         if b <= a:
             raise SystemExit("window end is before its start")
 
-    interactive = sys.stdin.isatty() and sys.stdout.isatty()
-    if interactive and a is None and not (args.nights or args.session or args.list):
-        # the menu shows at once; sessions (~1s of log reads) load behind it
-        bg = Background(lambda: load_model(None, not args.no_lid, quiet=True))
-        choice = top_menu(bg)
-        if choice is None:
-            return
-        model = bg.get()  # covers all of the sleep data, so any window fits
-        if choice != "sessions":
-            (a, label), b = choice, NOW
-    else:
-        model = load_model(a, not args.no_lid)
-    pm = model.pm
+    start = (sys.stdin.isatty() and sys.stdout.isatty() and a is None
+             and not (args.nights or args.session or args.list))
+    model = load_model(a, not args.no_lid)  # with no window: all of it, so any window fits
 
     if a is not None:
-        if a < pm.first:
-            warn(f"note: sleep data only goes back to {fmt_t(pm.first)}")
-        sp = Span(a, b, f"window start ({label})",
-                  "now" if b >= NOW - 60 else "window end", is_session=False)
-        print(render_full(model, compute(model, sp), args.verbose))
+        report_window(model, a, b, label, args.verbose)
         return
 
     sessions = model.sessions()
     if not sessions:
         raise SystemExit("no sleep sessions found in the last ~14 days")
+
+    if start:
+        start_screen(model, sessions, args.verbose, args.all)
+        return
 
     if args.nights:
         picked = [s for s in sessions if is_overnight(s)][-args.nights:]
@@ -2068,45 +2066,13 @@ def main():
             print(f"  ({hidden} under 1h not listed: --list --all)")
         return
 
+    picks = [1]
     if args.session:
         try:
             picks = parse_pick(args.session, len(rows))
         except ValueError as e:
             raise SystemExit(f"bad session number: {e} (see --list)")
-    elif interactive:
-        def show():
-            print(listing)
-            print()
-            print("Report on one session (2), a range (1-3), a few (2,4), or all of them.")
-            if hidden:
-                print(f'Type "short" to also list the {hidden} sleeps under 1h.')
-        show()
-        while True:
-            try:
-                s = input("Sessions [1]: ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return
-            if s == "short" and hidden:
-                listing, rows, hidden = render_list(model, sessions, True)
-                print()
-                show()
-                continue
-            try:
-                picks = parse_pick(s, len(rows))
-                break
-            except ValueError as e:
-                print(f"  not a session number: {e}")
-        print()
-    else:
-        picks = [1]
-
-    chosen = [rows[i - 1][2] for i in picks]
-    chosen.sort(key=lambda st: st.span.start)
-    if len(chosen) == 1:
-        print(render_full(model, chosen[0], args.verbose))
-    else:
-        print(render_summary(model, chosen))
+    report_sessions(model, rows, picks, args.verbose)
 
 
 if __name__ == "__main__":

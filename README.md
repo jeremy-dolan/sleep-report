@@ -4,7 +4,7 @@ Report macOS sleep and wake activity (dark wakes, wake causes, sleep blockers,
 and per-process CPU and network).
 
 ```
-sleep-report                 # menu: sessions, blockers right now, or settings
+sleep-report                 # pick from recent sessions, or a window, blockers, settings
 sleep-report --nights 3      # last three overnight sessions
 sleep-report --last 45m      # any window: --last, or --since/--until
 sleep-report --sources       # what data it reads, and its limits
@@ -22,27 +22,23 @@ A night when a USB receiver kept a closed laptop awake:
 
 ```
 % sleep-report
-sleep-report
-  Enter  report on recent sleep sessions
-  w      report on a time window
-  b      view current sleep blockers
-  s      view power settings
-  q      quit
-Choice [Enter]:
-
 Sleep sessions >1h since Sun 03/08 00:27:
    #  start           end              duration  asleep  wakes  note
-   1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
-   2  Sat 03/14 00:41 Sat 03/14 08:50     8h08m    100%     25
-   3  Fri 03/13 19:39 Fri 03/13 22:39     3h00m     71%     13  ⚠ awake 47m lid closed
-   4  Fri 03/13 10:36 Fri 03/13 14:45     4h09m     99%     12
-   5  Fri 03/13 02:33 Fri 03/13 09:10     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
-   6  Thu 03/12 19:43 Thu 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
-   7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
    8  Wed 03/11 01:42 Wed 03/11 10:04     8h21m     99%     28  ⚠ battery drain 3.1%/h
+   7  Thu 03/12 00:19 Thu 03/12 11:26    11h06m     99%     42
+   6  Thu 03/12 19:43 Thu 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
+   5  Fri 03/13 02:33 Fri 03/13 09:10     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
+   4  Fri 03/13 10:36 Fri 03/13 14:45     4h09m     99%     12
+   3  Fri 03/13 19:39 Fri 03/13 22:39     3h00m     71%     13  ⚠ awake 47m lid closed
+   2  Sat 03/14 00:41 Sat 03/14 08:50     8h08m    100%     25
+   1  Sat 03/14 11:42 Sat 03/14 22:41    10h58m     99%     46
 
-Report on one session (2), a range (1-3), a few (2,4), or all of them.
-Sessions [1]: 5
+Report on one session (2), a range (1-3), a few (2,4), or "all".
+  w  report on a time window
+  b  view current sleep blockers
+  s  view power settings
+  q  quit
+Choice [1]: 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
 Began    lid closed — did not sleep
@@ -106,7 +102,7 @@ Scheduled wakes
 
 ## Sleep blockers right now
 
-`--blockers` (or `b` in the menu) shows what is blocking sleep at this moment,
+`--blockers` (or `b` at the session prompt) shows what is blocking sleep at this moment,
 how long each blocker has been held, and when it lets go. It leaves out
 blockers that exist only because someone is using the Mac, and says so at the
 bottom.
@@ -129,7 +125,7 @@ These block sleep only while someone is using the Mac.
 ## Settings
 
 The report names only settings that can wake the Mac or keep it awake.
-`--settings` (or `s` in the menu) lists all of them, with what each one does
+`--settings` (or `s` at the session prompt) lists all of them, with what each one does
 and how it shows up in a report. These are the current values: macOS keeps no
 history, so a report on an older session shows today's settings.
 
