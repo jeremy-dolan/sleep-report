@@ -348,6 +348,7 @@ def load_pm():
 
 # ------------------------------------------------------- unified log (lid)
 
+LID_FRESH = 120  # seconds: reuse today's lid lookup if it is this recent
 LID_PRED = (
     'process == "powerd" AND (eventMessage BEGINSWITH "ClamshellState. Closed" '
     'OR eventMessage BEGINSWITH "EvaluateClamshell")'
@@ -358,7 +359,8 @@ def _lid_day(day, now):
     """Return [(t, 'lid'|'desk', bool)] for one local calendar day.
 
     Cache file holds {"upto": ts, "rows": [...]}; finished days are read as-is,
-    today is topped up from "upto" so repeat runs only scan the last few minutes.
+    today is topped up from "upto" so repeat runs only scan the last few minutes,
+    and not at all within LID_FRESH of the last lookup.
     """
     start = dt.datetime.combine(day, dt.time())
     end = start + dt.timedelta(days=1)
@@ -372,7 +374,9 @@ def _lid_day(day, now):
         upto = j["upto"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if upto >= min(end.timestamp(), now) - 1:  # finished day, or already topped up this run
+    # done: a finished day read to its end, or today looked up under LID_FRESH ago
+    # ("upto" is when that lookup ran; `log show` costs ~0.75s however short the span)
+    if upto >= min(end.timestamp(), now) - (1 if complete else LID_FRESH):
         return cached
     q_start = dt.datetime.fromtimestamp(max(upto - 60, start.timestamp()))
     q_end = end if complete else dt.datetime.fromtimestamp(now)
