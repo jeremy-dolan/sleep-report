@@ -3,7 +3,8 @@
 sleep blockers, and per-process CPU and network).
 
 Reads (no root needed):
-  pmset -g log        sleep/wake/dark-wake events, wake requests, assertions (~7 days)
+  powerd's ASL store  sleep/wake/dark-wake events, wake requests, assertions (~14 days;
+                      the data behind `pmset -g log`, which is the fallback)
   unified log         powerd lid open/close state (to catch "lid closed, never slept")
   powerlog database   per-process CPU and network (coverage is patchy: ~1-3 days)
   pmset -g custom / sched   settings and scheduled wakes (current values, no history)
@@ -134,69 +135,215 @@ def parse_ts(s):
     return dt.datetime.strptime(s, "%Y-%m-%d %H:%M:%S %z").timestamp()
 
 
+def pm_event(pm, t, dom, msg, charge=None, asrt=None, reqs=None):
+    """Add one pmset log entry to pm. Both sources land here: `pmset -g log` text
+    passes only dom and msg; the ASL reader also passes the fields that pmset would
+    have printed into msg (charge as (source, pct), the parsed Assertion or False for
+    none, and the chosen wake requests as dicts), so nothing is re-parsed from text
+    it formatted."""
+    if pm.first is None:
+        pm.first = t
+    pm.last = t
+    if charge is None:
+        c = CHARGE_RE.search(msg)
+        if c:
+            charge = ("AC" if c.group(1) == "AC" else "Battery", int(c.group(2)))
+    if charge:
+        pm.battery.append((t, *charge))
+
+    if dom == "Sleep":
+        s = SLEEP_RE.search(msg)
+        if s:
+            state = "ASLEEP" if s.group(1) == "Sleep" else "DARK"
+            kind = "sleep" if state == "ASLEEP" else "to_dark"
+            pm.trans.append(Trans(t, state, kind, s.group(2)))
+            if s.group(2) == "Clamshell Sleep":
+                pm.lid.append((t - 0.5, True))
+    elif dom == "DarkWake":
+        w = WAKE_RE.search(msg)
+        if w:
+            pm.trans.append(Trans(t, "DARK", "darkwake", w.group(2).strip(), w.group(1)))
+    elif dom == "Wake":
+        w = WAKE_RE.search(msg)
+        if w:
+            kind = "fullwake" if msg.startswith("DarkWake to FullWake") else "wake"
+            reason = w.group(2).strip()
+            pm.trans.append(Trans(t, "AWAKE", kind, reason, w.group(1)))
+            if re.search(r"\blid\b", reason):
+                pm.lid.append((t, False))
+    elif dom == "Wake Requests":
+        if reqs is None:
+            reqs = [dict(process=r.group(2), request=r.group(3),
+                         wakeAt=r.group(5), info=r.group(6) or "")
+                    for r in REQ_RE.finditer(msg) if r.group(1) == "*"]
+        pm.requests += [(t, r) for r in reqs]
+    elif dom == "Assertions":
+        if asrt is None:
+            a = ASSERT_RE.match(msg)
+            if a:
+                held = int(a.group(6)) * 3600 + int(a.group(7)) * 60 + int(a.group(8))
+                asrt = Assertion(t, int(a.group(1)), a.group(2), a.group(3), a.group(4),
+                                 a.group(5) or "", held)
+        if asrt:
+            pm.asserts.append(asrt)
+            if asrt.name == "com.apple.powermanagement.lidopen" and asrt.action == "Created":
+                pm.lid.append((t, False))
+    elif dom == "Notification":
+        if msg.startswith("Display is turned on"):
+            pm.display.append((t, True))
+        elif msg.startswith("Display is turned off"):
+            pm.display.append((t, False))
+
+
 def load_pmset():
+    """Fallback reader: `pmset -g log` (~1.3s, the last ~7 days)."""
     out = subprocess.run(
         ["pmset", "-g", "log"], capture_output=True, text=True, errors="replace"
     ).stdout
     pm = PM()
     for line in out.splitlines():
         m = LINE_RE.match(line)
-        if not m:
-            continue
-        t = parse_ts(m.group(1))
-        dom = m.group(2).strip()
-        msg = m.group(3).split("\t")[0].strip()
-        if pm.first is None:
-            pm.first = t
-        pm.last = t
-        c = CHARGE_RE.search(msg)
-        if c:
-            pm.battery.append((t, "AC" if c.group(1) == "AC" else "Battery", int(c.group(2))))
-
-        if dom == "Sleep":
-            s = SLEEP_RE.search(msg)
-            if s:
-                state = "ASLEEP" if s.group(1) == "Sleep" else "DARK"
-                kind = "sleep" if state == "ASLEEP" else "to_dark"
-                pm.trans.append(Trans(t, state, kind, s.group(2)))
-                if s.group(2) == "Clamshell Sleep":
-                    pm.lid.append((t - 0.5, True))
-        elif dom == "DarkWake":
-            w = WAKE_RE.search(msg)
-            if w:
-                pm.trans.append(Trans(t, "DARK", "darkwake", w.group(2).strip(), w.group(1)))
-        elif dom == "Wake":
-            w = WAKE_RE.search(msg)
-            if w:
-                kind = "fullwake" if msg.startswith("DarkWake to FullWake") else "wake"
-                reason = w.group(2).strip()
-                pm.trans.append(Trans(t, "AWAKE", kind, reason, w.group(1)))
-                if re.search(r"\blid\b", reason):
-                    pm.lid.append((t, False))
-        elif dom == "Wake Requests":
-            for r in REQ_RE.finditer(msg):
-                if r.group(1) == "*":
-                    pm.requests.append(
-                        (t, dict(process=r.group(2), request=r.group(3),
-                                 wakeAt=r.group(5), info=r.group(6) or ""))
-                    )
-        elif dom == "Assertions":
-            a = ASSERT_RE.match(msg)
-            if a:
-                held = int(a.group(6)) * 3600 + int(a.group(7)) * 60 + int(a.group(8))
-                pm.asserts.append(
-                    Assertion(t, int(a.group(1)), a.group(2), a.group(3), a.group(4),
-                              a.group(5) or "", held)
-                )
-                if a.group(5) == "com.apple.powermanagement.lidopen" and a.group(3) == "Created":
-                    pm.lid.append((t, False))
-        elif dom == "Notification":
-            if msg.startswith("Display is turned on"):
-                pm.display.append((t, True))
-            elif msg.startswith("Display is turned off"):
-                pm.display.append((t, False))
+        if m:
+            pm_event(pm, parse_ts(m.group(1)), m.group(2).strip(), m.group(3).split("\t")[0].strip())
     pm.trans.sort(key=lambda x: x.t)
     return pm
+
+
+# ---------------------------------------------------- powerd's ASL store
+#
+# `pmset -g log` is a slow (~1s) formatter over powerd's ASL store: one file per
+# local day, world-readable, and kept about two weeks (pmset prints only the last
+# ~7 days of it). `syslog -f` reads a day in ~0.02s, and finished days never
+# change, so each is parsed once and cached. `syslog` and ASL are deprecated, so
+# load_pm() falls back to `pmset -g log` whenever this path doesn't work.
+
+ASL_DIR = "/var/log/powermanagement"
+ASL_REQS = 16  # wake requests per entry (WakeAppName0, 1, ...); seen up to 6
+ASL_KEYS = (["com.apple.iokit.domain", "Message", "batterypercentage", "powersource",
+             "Process", "ProcessName", "Action", "AssertType", "AssertName", "AssertAge",
+             "WakeRequestChosen"]
+            + [f"Wake{k}{i}" for i in range(ASL_REQS)
+               for k in ("AppName", "Type", "Time", "ClientInfo")])
+# one entry per record: fields split by \x1f, records ended by \x1e (syslog's default
+# "safe" encoding leaves both alone, and turns newlines inside values into "\n\t")
+ASL_FMT = "$((Time)(sec))" + "".join(f"\x1f$({k})" for k in ASL_KEYS) + "\x1e"
+ASL_DOMAINS = {"ClientWakeRequests": "Wake Requests"}  # else the same name as pmset's
+AGE_RE = re.compile(r"^(\d+):(\d\d):(\d\d)")
+
+
+def asl_files():
+    """[(path, 'YYYY.MM.DD')] oldest first, or None if the store isn't readable."""
+    try:
+        names = sorted(n for n in os.listdir(ASL_DIR)
+                       if re.match(r"\d{4}\.\d\d\.\d\d\.asl$", n))
+    except OSError:
+        return None
+    return [(os.path.join(ASL_DIR, n), n[:-4]) for n in names] or None
+
+
+def asl_read(path):
+    """A fresh PM from one ASL file. Raises on any failure, so the caller can
+    fall back to `pmset -g log` instead of reporting with a day missing."""
+    p = subprocess.run(["/usr/bin/syslog", "-F", ASL_FMT, "-f", path],
+                       capture_output=True)
+    if p.returncode != 0:
+        raise OSError(f"syslog -f {path} failed: {p.returncode}")
+    pm = PM()
+    for rec in p.stdout.decode("utf-8", "replace").split("\x1e\n"):
+        f = rec.split("\x1f")
+        if len(f) != len(ASL_KEYS) + 1 or not f[0].isdigit():
+            continue
+        v = dict(zip(ASL_KEYS, f[1:]))
+        t = float(f[0])
+        dom = ASL_DOMAINS.get(v["com.apple.iokit.domain"], v["com.apple.iokit.domain"])
+        msg = v["Message"].strip()
+        charge = asrt = reqs = None
+        if v["batterypercentage"].isdigit():
+            charge = ("AC" if v["powersource"] == "AC" else "Battery", int(v["batterypercentage"]))
+        if dom == "Assertions":
+            a = AGE_RE.match(v["AssertAge"])
+            if a and v["Process"].isdigit() and v["Action"] and v["AssertType"]:
+                held = int(a.group(1)) * 3600 + int(a.group(2)) * 60 + int(a.group(3))
+                asrt = Assertion(t, int(v["Process"]), v["ProcessName"], v["Action"],
+                                 v["AssertType"], v["AssertName"], held)
+            else:
+                asrt = False  # not a per-process line (e.g. "Summary-"): msg isn't pmset's
+        elif dom == "Wake Requests":
+            i = v["WakeRequestChosen"]
+            reqs = []
+            if i.isdigit() and int(i) < ASL_REQS and v[f"WakeAppName{i}"]:
+                reqs.append(dict(process=v[f"WakeAppName{i}"], request=v[f"WakeType{i}"],
+                                 wakeAt=v[f"WakeTime{i}"], info=v[f"WakeClientInfo{i}"]))
+        pm_event(pm, t, dom, msg, charge, asrt, reqs)
+    return pm
+
+
+def _pm_to_json(pm):
+    return {"first": pm.first, "last": pm.last,
+            "trans": [[x.t, x.state, x.kind, x.reason, x.depth] for x in pm.trans],
+            "requests": pm.requests,
+            "asserts": [[a.t, a.pid, a.proc, a.action, a.atype, a.name, a.held]
+                        for a in pm.asserts],
+            "display": pm.display, "battery": pm.battery, "lid": pm.lid}
+
+
+def _pm_from_json(j):
+    return PM(j["first"], j["last"], [Trans(*x) for x in j["trans"]],
+              [tuple(x) for x in j["requests"]], [Assertion(*a) for a in j["asserts"]],
+              [tuple(x) for x in j["display"]], [tuple(x) for x in j["battery"]],
+              [tuple(x) for x in j["lid"]])
+
+
+def asl_day(path, day, today):
+    """One day's PM, from the cache when the file hasn't changed since it was parsed.
+    Today's file is still growing, so it is read every time and never cached."""
+    st = os.stat(path)
+    key = [st.st_size, st.st_mtime]
+    cpath = os.path.join(CACHE, f"asl-{day}.json")
+    if day < today:
+        try:
+            with open(cpath) as f:
+                j = json.load(f)
+            if j["key"] == key:
+                return _pm_from_json(j)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    pm = asl_read(path)
+    if day < today:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(cpath + ".tmp", "w") as f:
+            json.dump(dict(_pm_to_json(pm), key=key), f)
+        os.replace(cpath + ".tmp", cpath)
+    return pm
+
+
+def load_asl():
+    """All of powerd's ASL store as one PM, or None if it can't be read."""
+    files = asl_files()
+    if not files or not os.access("/usr/bin/syslog", os.X_OK):
+        return None
+    today = lt(NOW).strftime("%Y.%m.%d")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        days = list(ex.map(lambda f: asl_day(f[0], f[1], today), files))
+    pm = PM()
+    for d in days:
+        if d.first is None:
+            continue
+        if pm.first is None:
+            pm.first = d.first
+        pm.last = d.last
+        for k in ("trans", "requests", "asserts", "display", "battery", "lid"):
+            getattr(pm, k).extend(getattr(d, k))
+    pm.trans.sort(key=lambda x: x.t)
+    return pm if pm.trans else None
+
+
+def load_pm():
+    try:
+        pm = load_asl()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pm = None
+    return pm or load_pmset()
 
 
 # ------------------------------------------------------- unified log (lid)
@@ -522,7 +669,7 @@ def powerlog_dbs():
     return files
 
 
-LID_KEEP_DAYS = 14  # pmset -g log only reaches back ~7 days
+LID_KEEP_DAYS = 14  # powerd's ASL store reaches back ~14 days
 HIGH_DRAIN = 1.0  # %/hour; a sleeping Apple-silicon laptop normally loses well under this
 
 
@@ -531,7 +678,8 @@ def prune_cache():
 
     - decompressed powerlog copies are dropped once macOS deletes the source archive,
       so the cache never holds more than macOS's own (few-day) archive set
-    - lid files older than LID_KEEP_DAYS are dropped (useless past the pmset log)
+    - lid files older than LID_KEEP_DAYS are dropped (useless past the sleep data)
+    - parsed ASL days are dropped once macOS deletes the source file
     - leftover .tmp files from interrupted runs are dropped after an hour
     """
     cutoff = (dt.date.fromtimestamp(NOW) - dt.timedelta(days=LID_KEEP_DAYS)).isoformat()
@@ -540,6 +688,10 @@ def prune_cache():
         sources = set(os.listdir(arch))
     except OSError:
         sources = None  # can't see the archives: leave the copies alone
+    try:
+        asl = set(os.listdir(ASL_DIR))
+    except OSError:
+        asl = None  # likewise
     for d in (CACHE, os.path.join(CACHE, "powerlog")):
         try:
             names = os.listdir(d)
@@ -556,6 +708,9 @@ def prune_cache():
             elif d == CACHE:
                 m = re.match(r"lid-(\d{4}-\d\d-\d\d)\.json$", n)
                 stale = bool(m) and m.group(1) < cutoff
+                m = re.match(r"asl-(\d{4}\.\d\d\.\d\d)\.json$", n)
+                if m and asl is not None:
+                    stale = m.group(1) + ".asl" not in asl
             elif n.endswith(".PLSQL") and sources is not None:
                 stale = n + ".gz" not in sources
             if stale:
@@ -1662,15 +1817,19 @@ def is_overnight(sp):
 
 SOURCES = """Where sleep-report's data comes from (no root needed):
 
-  pmset -g log           sleep, wake and dark-wake events with reasons and durations,
-                         the wake each sleep armed ("Wake Requests"), power assertions
-                         (who blocked sleep), display on/off.   Retention: ~7 days.
+  powerd's ASL store     /var/log/powermanagement, one file per day, read with
+                         `syslog -f`: sleep, wake and dark-wake events with reasons
+                         and durations, the wake each sleep armed ("Wake Requests"),
+                         power assertions (who blocked sleep), display on/off.
+                         Retention: ~14 days. This is the data behind `pmset -g log`,
+                         which is used instead if the files can't be read (slower,
+                         and it shows only the last ~7 days).
   unified log            powerd "ClamshellState" lines = lid open/closed, and
                          "DesktopMode" (external display + AC). Needed to spot
                          "lid closed but never slept". Retention: a few days.
                          Past days are cached in ~/Library/Caches/sleep-report
-                         (pruned every run: lid days >14 old, powerlog copies
-                         once macOS deletes the original archive).
+                         (pruned every run: lid days >14 old, parsed ASL days and
+                         powerlog copies once macOS deletes the original file).
   powerlog database      /private/var/db/powerlog/.../CurrentPowerlog.PLSQL + Archives:
                          per-process CPU time and Wi-Fi/wired bytes. Undocumented and
                          patchy: usually today plus a day or two, with gaps. Each report
@@ -1683,7 +1842,7 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
 
 Not visible: where network traffic went (hosts), redacted <private> log fields,
 the Bluetooth-wake setting (shown instead as Bluetooth-caused wakes), anything
-older than ~7 days."""
+older than ~14 days."""
 
 
 # --------------------------------------------------------------------- main
@@ -1762,19 +1921,22 @@ def top_menu(bg):
 def load_model(window_start=None, use_lid=True, quiet=False):
     prune_cache()
     # today's lid lookup is never fully cached and `log show` costs ~0.75s even for a
-    # few minutes, so run it alongside pmset (~1.8s) instead of after it
+    # few minutes, so run it alongside the sleep data (~0.1s, or ~1.3s from the
+    # `pmset -g log` fallback) instead of after it
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
         today = ex.submit(_lid_day, lt(NOW).date(), NOW) if use_lid else None
-        pm = load_pmset()
+        pm = load_pm()
         if today:
             today.result()
     if not pm.trans:
-        raise SystemExit("no sleep/wake events found in `pmset -g log`")
-    # a window needs the lid state from before it starts
+        raise SystemExit("no sleep/wake events found in powerd's log")
+    # a window needs the lid state from before it starts; days past LID_KEEP_DAYS
+    # would be pruned and looked up again on every run
     lo = pm.first if window_start is None else max(window_start, pm.first) - 86400
+    keep = dt.datetime.combine(lt(NOW).date() - dt.timedelta(days=LID_KEEP_DAYS), dt.time())
     lid_rows, lid_ok = [], False
     if use_lid:
-        lid_rows = load_lid(max(lo, pm.first), NOW, quiet)
+        lid_rows = load_lid(max(lo, pm.first, keep.timestamp()), NOW, quiet)
         lid_ok = any(k == "lid" for _, k, _ in lid_rows)
     segs, lid = build_segments(pm, lid_rows)
     return Model(pm, segs, lid, lid_ok)
@@ -1850,12 +2012,12 @@ def main():
 
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     if interactive and a is None and not (args.nights or args.session or args.list):
-        # the menu shows at once; sessions (~3s of pmset/log reads) load behind it
+        # the menu shows at once; sessions (~1s of log reads) load behind it
         bg = Background(lambda: load_model(None, not args.no_lid, quiet=True))
         choice = top_menu(bg)
         if choice is None:
             return
-        model = bg.get()  # covers all of the pmset log, so any window fits
+        model = bg.get()  # covers all of the sleep data, so any window fits
         if choice != "sessions":
             (a, label), b = choice, NOW
     else:
@@ -1864,7 +2026,7 @@ def main():
 
     if a is not None:
         if a < pm.first:
-            warn(f"note: pmset log only goes back to {fmt_t(pm.first)}")
+            warn(f"note: sleep data only goes back to {fmt_t(pm.first)}")
         sp = Span(a, b, f"window start ({label})",
                   "now" if b >= NOW - 60 else "window end", is_session=False)
         print(render_full(model, compute(model, sp), args.verbose))
@@ -1872,7 +2034,7 @@ def main():
 
     sessions = model.sessions()
     if not sessions:
-        raise SystemExit("no sleep sessions found in the last ~7 days")
+        raise SystemExit("no sleep sessions found in the last ~14 days")
 
     if args.nights:
         picked = [s for s in sessions if is_overnight(s)][-args.nights:]
