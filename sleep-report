@@ -49,6 +49,13 @@ def fmt_dur(s):
     return f"{d}d{h:02d}h"
 
 
+def fmt_hm(s):
+    """Whole minutes, hours unbounded (7h05m, 12m, 103h20m), so in a right-aligned
+    column a longer field always means a longer span."""
+    h, m = divmod(int(round(max(s, 0) / 60)), 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
 def lt(ts):
     return dt.datetime.fromtimestamp(ts)
 
@@ -1522,7 +1529,7 @@ def render_summary(model, stats):
             if st.drain:
                 b += " " + fmt_rate(st.drain)
         awake = st.dark + st.closed_awake
-        L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_dur(st.dur):>7}"
+        L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_hm(st.dur):>7}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_dur(awake):>8}  "
                  f"{b:<22}{session_note(st)}")
     L.append("")
@@ -1568,7 +1575,7 @@ def render_list(model, sessions):
         st = compute(model, sp)
         rows.append((i, sp, st))
         end = "now" if sp.ended == "ongoing" else fmt_t(sp.end)
-        L.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_dur(st.dur):>9}"
+        L.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_hm(st.dur):>9}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
     return "\n".join(L), rows
 
