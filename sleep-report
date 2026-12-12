@@ -685,6 +685,7 @@ def powerlog_dbs():
 
 LID_KEEP_DAYS = 14  # powerd's ASL store reaches back ~14 days
 HIGH_DRAIN = 1.0  # %/hour; a sleeping Apple-silicon laptop normally loses well under this
+TASK_WARN = 1200  # seconds: warn about any background task that held dark wakes up this long
 
 
 def prune_cache():
@@ -865,9 +866,6 @@ class Model:
                 return True
         return False
 
-    def dark_overlap(self, a, b):
-        return sum(s.dur for s in self.segs_in(a, b) if s.state == "DARK") if b > a else 0
-
     def run_times(self, a, b):
         """(seconds fully awake, seconds in dark wake) within [a, b]."""
         aw = dk = 0.0
@@ -940,6 +938,13 @@ class Stats:
     long_dark: list  # (Seg, [names])
     batt_samples: list  # (t, src, pct): last reading before the span, then all inside it
     brief: list  # (Seg, cause): full wakes that went back to sleep without being used
+    holds: dict  # name -> Hold: background tasks' time holding up this span's dark wakes
+
+    @property
+    def stuck(self):
+        """Tasks that held dark wakes up TASK_WARN or longer, longest first."""
+        return sorted((h for h in self.holds.values() if h.secs >= TASK_WARN),
+                      key=lambda h: -h.secs)
 
     @property
     def dur(self):
@@ -1071,13 +1076,92 @@ def compute(model, span):
     if len(samples) > 1 and samples[0][0] < a - 120:
         samples[0] = (samples[0][0], samples[0][1], None)
     depths = collections.Counter(s.depth for s in segs if s.kind in ("darkwake", "wake") and s.depth)
+    holds = task_holds(model, [s for s in segs if s.state == "DARK"])
     long_dark = []
     for s, _, _ in dws:
         if s.dur > 300:
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
-                 samples, brief)
+                 samples, brief, holds)
+
+
+@dataclass
+class Hold:
+    app: str
+    task: str
+    runs: int = 0
+    secs: float = 0.0  # overlapping runs counted once
+    spans: list = field(default_factory=list)  # (start, end) inside dark wakes
+    wakes: dict = field(default_factory=dict)  # dark-wake start -> seconds held in it
+
+
+def task_label(x):
+    """(app, task) for a background-task assertion: dasd runs scheduled tasks on
+    other apps' behalf, named like Safari.SafeBrowsing.BrowsingDatabases.Update."""
+    n = norm_name(x)
+    if x.proc == "dasd":
+        app, _, task = n.partition(".")
+        return app, task
+    return x.proc, n
+
+
+def task_holds(model, dark):
+    """{name: Hold} for background tasks, from their power assertions: how long
+    each one held the Mac up inside the given dark wakes (each one, and in all)."""
+    out = {}
+    if not dark:
+        return out
+    starts = [w.start for w in dark]
+    # an assertion is logged when it ends, with how long it was held: count it by
+    # overlap, since the end can be logged just after the dark wake is over
+    per_wake = collections.defaultdict(list)
+    for x in model.asserts_in(dark[0].start, dark[-1].end + 86400):
+        if x.atype not in BG_TYPES or x.proc == "powerd" or x.action not in END_ACTIONS:
+            continue
+        s0, s1 = x.t - x.held, x.t
+        k = None
+        for w in dark[max(bisect.bisect_right(starts, s0) - 1, 0):]:
+            if w.start >= s1:
+                break
+            o0, o1 = max(s0, w.start), min(s1, w.end)
+            if o1 <= o0:
+                continue
+            if k is None:
+                k = norm_name(x)
+                if k not in out:
+                    out[k] = Hold(*task_label(x))
+                out[k].runs += 1
+            out[k].spans.append((o0, o1))
+            per_wake[k, w.start].append((o0, o1))
+    for (k, ws), spans in per_wake.items():
+        out[k].wakes[ws] = union_secs(spans)
+    for h in out.values():
+        h.secs = union_secs(h.spans)
+    return out
+
+
+def union_secs(spans):
+    tot, end = 0.0, None
+    for a, b in sorted(spans):
+        if end is None or a > end:
+            tot += b - a
+            end = b
+        elif b > end:
+            tot += b - end
+            end = b
+    return tot
+
+
+def kept_up_by(st, wake):
+    """Apps whose tasks held up one dark wake for half of it or TASK_WARN, as
+    [(app, secs)], longest first."""
+    by_app = collections.Counter()
+    for h in st.holds.values():
+        o = h.wakes.get(wake.start, 0)
+        if o >= min(wake.dur / 2, TASK_WARN):
+            by_app[h.app] = max(by_app[h.app], o)
+    return by_app.most_common()
 
 
 def top_bg(asserts, wake, n):
@@ -1097,7 +1181,11 @@ def session_note(st):
         notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
     if st.high_drain:
         notes.append(f"⚠ battery drain {fmt_rate(st.drain)}")
-    if st.long_dark:
+    if st.stuck:
+        h = st.stuck[0]
+        more = f" (+{len(st.stuck) - 1} more)" if len(st.stuck) > 1 else ""
+        notes.append(f"⚠ {h.app} task kept it up {fmt_dur(h.secs)}{more}")
+    elif st.long_dark:
         notes.append(f"⚠ {len(st.long_dark)} long dark wake" + ("s" if len(st.long_dark) > 1 else ""))
     if st.display_cycles > 20:
         notes.append(f"display cycled {st.display_cycles:,}×")
@@ -1416,6 +1504,23 @@ def render_full(model, st, verbose=False):
                 L.append("   → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.")
         L.append("")
 
+    stuck = st.stuck
+    if stuck:
+        up = union_secs([sp for h in stuck for sp in h.spans])
+        n = len({w for h in stuck for w in h.wakes})
+        L.append(f"⚠  BACKGROUND TASK{'S' if len(stuck) > 1 else ''} KEPT THE MAC UP {fmt_dur(up)}")
+        L.append(f"   During {n} dark wake{'s' if n > 1 else ''} (the Mac up in the background, "
+                 f"screen off), it stayed")
+        L.append(f"   up as long as {'these tasks' if len(stuck) > 1 else 'this task'} ran:")
+        for h in stuck[:5]:
+            name = f"{h.app}  ({h.task})" if h.task else h.app
+            L.append(f"     {name[:60]:<60}{fmt_dur(h.secs):>7}")
+        if len(stuck) > 5:
+            L.append(f"     ... {len(stuck) - 5} more")
+        L.append("   A maintenance wake normally lasts a minute or two. If the same task shows up")
+        L.append("   here night after night, it is probably stuck; restarting the Mac often clears it.")
+        L.append("")
+
     d = st.dur
     parts = [f"asleep {fmt_dur(st.asleep)} ({pct(st.asleep, d)})",
              f"dark wakes {fmt_dur(st.dark)} ({pct(st.dark, d)})"]
@@ -1439,7 +1544,8 @@ def render_full(model, st, verbose=False):
         L.append(f"{'Wakes':<9}" + ("no dark wakes" if st.brief else "none") +
                  (" (never slept)" if st.asleep == 0 else ""))
     else:
-        L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wakes, "
+        L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wake{'s' if len(st.darkwakes) > 1 else ''} "
+                 f"(awake in the background, screen off), "
                  f"{fmt_dur(sum(s.dur for s, _, _ in st.darkwakes))} in total")
         groups = collections.OrderedDict()
         for s, cause, req in st.darkwakes:
@@ -1460,8 +1566,14 @@ def render_full(model, st, verbose=False):
         if st.long_dark:
             L.append("  ⚠ long dark wakes (> 5 min)")
             for s, names in st.long_dark:
-                ran = ", ".join(names) if names else "?"
-                L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  ran: {ran}")
+                kept = kept_up_by(st, s)
+                if kept:
+                    what = "kept up by " + ", ".join(
+                        f"{app} ({'whole time' if o >= s.dur - 60 else fmt_dur(o)})"
+                        for app, o in kept)
+                else:
+                    what = "ran: " + (", ".join(names) if names else "?")
+                L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  {what}")
     if st.brief:
         L.append(f"  {len(st.brief)} brief full wake{'s' if len(st.brief) > 1 else ''}, not used "
                  f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
@@ -1505,28 +1617,12 @@ def render_full(model, st, verbose=False):
         L.append("")
 
     # background work in dark wakes
-    dark = [s for s in model.segs_in(sp.start, sp.end) if s.state == "DARK"]
-    if dark:
-        bg_n, bg_held = collections.Counter(), collections.Counter()
-        di = 0
-        for x in asserts:
-            if x.atype not in BG_TYPES or x.proc == "powerd":
-                continue
-            while di < len(dark) and dark[di].end < x.t:
-                di += 1
-            if di >= len(dark) or not (dark[di].start <= x.t <= dark[di].end):
-                continue
-            k = norm_name(x)
-            if x.action in END_ACTIONS:
-                bg_n[k] += 1
-                # an assertion can stay open across sleep; count only dark-wake time
-                bg_held[k] += model.dark_overlap(x.t - x.held, x.t)
-        if bg_held or bg_n:
-            L.append("Background work during dark wakes (from power assertions)")
-            L.append(f"  {'task':<62}{'runs':>5} {'awake':>7}")
-            for k in sorted(set(bg_n) | set(bg_held), key=lambda k: -bg_held[k])[:8]:
-                L.append(f"  {k[:61]:<62}{bg_n[k]:>5} {fmt_dur(bg_held[k]):>7}")
-            L.append("")
+    if st.holds:
+        L.append("Background work during dark wakes (from power assertions)")
+        L.append(f"  {'task':<62}{'runs':>5} {'awake':>7}")
+        for k, h in sorted(st.holds.items(), key=lambda kv: -kv[1].secs)[:8]:
+            L.append(f"  {k[:61]:<62}{h.runs:>5} {fmt_dur(h.secs):>7}")
+        L.append("")
 
     # powerlog
     cpu, net, cover = powerlog_query(sp.start, sp.end)
