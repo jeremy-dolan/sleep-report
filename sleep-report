@@ -348,9 +348,11 @@ def load_pm():
 # ------------------------------------------------------- unified log (lid)
 
 LID_FRESH = 120  # seconds: reuse today's lid lookup if it is this recent
+LID_CACHE = "lid2"  # cache file prefix; bump when LID_PRED changes, to re-read cached days
 LID_PRED = (
     'process == "powerd" AND (eventMessage BEGINSWITH "ClamshellState. Closed" '
-    'OR eventMessage BEGINSWITH "EvaluateClamshell")'
+    'OR eventMessage BEGINSWITH "EvaluateClamshell" '
+    'OR eventMessage BEGINSWITH "DesktopMode set")'
 )
 
 
@@ -364,7 +366,7 @@ def _lid_day(day, now):
     start = dt.datetime.combine(day, dt.time())
     end = start + dt.timedelta(days=1)
     complete = end.timestamp() < now
-    path = os.path.join(CACHE, f"lid-{day.isoformat()}.json")
+    path = os.path.join(CACHE, f"{LID_CACHE}-{day.isoformat()}.json")
     cached, upto = [], start.timestamp()
     try:
         with open(path) as f:
@@ -403,7 +405,10 @@ def _lid_day(day, now):
         if m:
             rows.append((t, "lid", m.group(1) == "1"))
             continue
-        m = re.search(r"DesktopMode with AC: (\d)", msg)
+        # "DesktopMode set 1 with battery 0" whenever desktop mode changes (lid
+        # closed with an external display); "EvaluateClamshell ... {DesktopMode
+        # with AC: 1" only when that changes whether closing the lid sleeps
+        m = re.match(r"DesktopMode set (\d)", msg) or re.search(r"DesktopMode with AC: (\d)", msg)
         if m:
             rows.append((t, "desk", m.group(1) == "1"))
     rows = sorted(set(cached) | set(rows))
@@ -419,7 +424,7 @@ def load_lid(t0, t1, quiet=False):
     d0, d1 = lt(t0).date(), lt(t1).date()
     days = [d0 + dt.timedelta(days=i) for i in range((d1 - d0).days + 1)]
     uncached = [d for d in days
-                if not os.path.exists(os.path.join(CACHE, f"lid-{d.isoformat()}.json"))]
+                if not os.path.exists(os.path.join(CACHE, f"{LID_CACHE}-{d.isoformat()}.json"))]
     if uncached and not quiet:
         warn(f"reading lid events from the unified log for {len(uncached)} days "
              f"(cached after the first run)...")
@@ -440,6 +445,7 @@ class Seg:
     kind: str
     reason: str
     depth: str = ""
+    user: bool = False  # is_user() of the whole segment, kept when segs_in() clips it
 
     @property
     def dur(self):
@@ -511,6 +517,11 @@ def build_segments(pm, lid_rows):
 def is_user(seg):
     if seg.state in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"):
         if seg.reason.startswith("Notification") and seg.dur < 120:
+            return False
+        # lid closed at a desk: a display's presence sensor (or a bumped mouse)
+        # wakes the Mac as HID input, the display goes off again after 30s with no
+        # further input, and it sleeps; someone actually using it outlasts this
+        if seg.state == "AWAKE_DESK" and seg.kind != "lid" and seg.dur < 120:
             return False
         return True
     return False
@@ -709,8 +720,8 @@ def prune_cache():
                 except OSError:
                     continue
             elif d == CACHE:
-                m = re.match(r"lid-(\d{4}-\d\d-\d\d)\.json$", n)
-                stale = bool(m) and m.group(1) < cutoff
+                m = re.match(r"(lid\d*)-(\d{4}-\d\d-\d\d)\.json$", n)
+                stale = bool(m) and (m.group(1) != LID_CACHE or m.group(2) < cutoff)
                 m = re.match(r"asl-(\d{4}\.\d\d\.\d\d)\.json$", n)
                 if m and asl is not None:
                     stale = m.group(1) + ".asl" not in asl
@@ -814,6 +825,8 @@ class Model:
     def __init__(self, pm, segs, lid, lid_ok):
         self.pm = pm
         self.segs = segs
+        for s in segs:
+            s.user = is_user(s)
         self.lid = lid
         self.lid_ok = lid_ok
         self.seg_starts = [s.start for s in segs]
@@ -829,7 +842,8 @@ class Model:
                 break
             if s.end <= a:
                 continue
-            out.append(Seg(max(s.start, a), min(s.end, b), s.state, s.kind, s.reason, s.depth))
+            out.append(Seg(max(s.start, a), min(s.end, b), s.state, s.kind, s.reason, s.depth,
+                           s.user))
         return out
 
     def asserts_in(self, a, b):
@@ -1595,9 +1609,12 @@ def timeline(model, a, b, step):
         e = t + step
         starts.append(t)
         ss = [] if t >= NOW or e <= model.pm.first else model.segs_in(t, e)
-        user = sum(s.dur for s in ss if s.state in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"))
+        user = sum(s.dur for s in ss if s.user)
         closed = sum(s.dur for s in ss if s.state == "AWAKE_CLOSED")
-        dark = sum(s.dur for s in ss if s.state == "DARK")
+        # awake but not in use (e.g. woken by a display's presence sensor) draws
+        # like a dark wake: the Mac was up, nobody was using it
+        dark = sum(s.dur for s in ss if s.state == "DARK" or (s.awake and not s.user
+                                                              and s.state != "AWAKE_CLOSED"))
         if not ss:
             cells.append(" ")  # no data: before the log starts, or in the future
         elif user > 60:
