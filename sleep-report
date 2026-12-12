@@ -915,12 +915,29 @@ class Model:
         return [x for x in out if x.end - x.start >= 60]
 
     def end_label(self, seg):
-        if seg.kind == "lid" or any(not closed for _, closed in
-                                    self.lid.changes(seg.start - 5, seg.start + 5)):
+        """What ended a session (seg is the first stretch of use), as a cause in
+        plain words, like the Began line's."""
+        r = seg.reason if seg.kind in ("wake", "fullwake") else ""
+        if seg.kind == "lid" or re.search(r"\blid\b", r) or any(
+                not closed for _, closed in self.lid.changes(seg.start - 5, seg.start + 5)):
             return "lid opened"
-        if seg.kind in ("wake", "fullwake"):
-            return wake_cause(seg.reason)
-        return seg.reason or "?"
+        if re.search(r"pwrbtn|power ?button", r, re.I):
+            return "power button"
+        # the wake reason names the input that woke the Mac when it knows it (MTP/RTP
+        # is the built-in keyboard and trackpad); else the input's own power assertion
+        # may name the device, though usually only as "(null)" or a driver
+        dev = " ".join(x.name for x in self.pm.asserts[
+            bisect.bisect_left(self.assert_t, seg.start - 2):
+            bisect.bisect_right(self.assert_t, seg.start + 2)] if x.atype == "UserIsActive")
+        if re.search(r"\b[MR]TP\.", r) or "Apple Internal Keyboard" in dev:
+            return "internal keyboard or trackpad"
+        if "USB" in r:
+            return "USB keyboard or mouse"
+        if re.search(r"HID|keyboard|trackpad|multi-touch", r, re.I):
+            return "keyboard, mouse or trackpad"
+        if not r or "UserActivity" in r:
+            return "keyboard, mouse or trackpad (device not recorded)"
+        return wake_cause(r)
 
 
 @dataclass
