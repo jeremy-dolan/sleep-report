@@ -855,6 +855,16 @@ class Model:
         i = bisect.bisect_right(self.req_t, t) - 1
         return self.pm.requests[i][1] if i >= 0 and t - self.req_t[i] < 86400 else None
 
+    def back_to_sleep(self, t):
+        """True if the Mac, awake at t, reached sleep or a dark wake before anyone
+        used it (a full wake that was the start of real use is not "unused")."""
+        for s in self.segs[max(bisect.bisect_right(self.seg_starts, t) - 1, 0):]:
+            if s.user:
+                return False
+            if not s.awake:
+                return True
+        return False
+
     def dark_overlap(self, a, b):
         return sum(s.dur for s in self.segs_in(a, b) if s.state == "DARK") if b > a else 0
 
@@ -929,6 +939,7 @@ class Stats:
     depths: collections.Counter
     long_dark: list  # (Seg, [names])
     batt_samples: list  # (t, src, pct): last reading before the span, then all inside it
+    brief: list  # (Seg, cause): full wakes that went back to sleep without being used
 
     @property
     def dur(self):
@@ -1040,6 +1051,15 @@ def compute(model, span):
         if i < len(ui) and ui[i][0] <= t + 1.5:
             trig[ui[i][1]] += 1
     dmgrace = any("DMGrace" in x.name for x in asserts)
+    # full wakes nobody used (lid-closed ones are covered by the warning above);
+    # name the input device when one woke it, e.g. a display's presence sensor
+    brief = []
+    for s in segs:
+        if (s.awake and not s.user and s.state != "AWAKE_CLOSED"
+                and s.kind in ("wake", "fullwake") and model.back_to_sleep(s.start)):
+            i = bisect.bisect_left(ui_t, s.start - 2)
+            hit = ui[i][1] if i < len(ui) and ui[i][0] <= s.start + 2 else None
+            brief.append((s, hit or wake_cause(s.reason)))
     bt = model.batt_t
     i0 = bisect.bisect_right(bt, a + 1) - 1
     i1 = bisect.bisect_right(bt, b + 1) - 1
@@ -1057,7 +1077,7 @@ def compute(model, span):
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
-                 samples)
+                 samples, brief)
 
 
 def top_bg(asserts, wake, n):
@@ -1416,7 +1436,8 @@ def render_full(model, st, verbose=False):
 
     # wakes
     if not st.darkwakes:
-        L.append(f"{'Wakes':<9}none" + (" (never slept)" if st.asleep == 0 else ""))
+        L.append(f"{'Wakes':<9}" + ("no dark wakes" if st.brief else "none") +
+                 (" (never slept)" if st.asleep == 0 else ""))
     else:
         L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wakes, "
                  f"{fmt_dur(sum(s.dur for s, _, _ in st.darkwakes))} in total")
@@ -1441,6 +1462,11 @@ def render_full(model, st, verbose=False):
             for s, names in st.long_dark:
                 ran = ", ".join(names) if names else "?"
                 L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  ran: {ran}")
+    if st.brief:
+        L.append(f"  {len(st.brief)} brief full wake{'s' if len(st.brief) > 1 else ''}, not used "
+                 f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
+        for cause, n in collections.Counter(c for _, c in st.brief).most_common():
+            L.append(f"    {n:>3}×  {cause}")
     # Apple Silicon sleeps in Deep Idle; flag anything deeper (standby, hibernate)
     deeper = {k: n for k, n in st.depths.items() if k != "Deep Idle"}
     if deeper:
