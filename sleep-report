@@ -589,7 +589,7 @@ def requester(entry):
     return f"{entry['process']} ({entry['request']})"
 
 
-def norm_name(a):
+def norm_name(a, limit=58):
     n = a.name or ""
     m = re.search(r"product:(.+?) eventType", n)
     if m:
@@ -617,7 +617,7 @@ def norm_name(a):
     n = re.sub(r"NSURLSessionTask [0-9A-F-]{36}( \(PowerNap\))?", "network transfer", n)
     n = re.sub(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", "...", n)
     n = re.sub(r"^com\.apple\.", "", n)
-    return n[:58]
+    return n[:limit]
 
 
 BLOCKER_TYPES = {
@@ -1443,6 +1443,18 @@ def proc_name(pid):
     return os.path.basename(out) or f"pid {pid}"
 
 
+def full_proc(a, cap=40):
+    """a.proc, or the full name from ps when pmset cut it at the kernel's 31-char
+    limit; com.apple. dropped, and still capped at cap."""
+    p = a.proc
+    if len(p) >= 31:
+        full = proc_name(a.pid)
+        if full.startswith(p):
+            p = full
+    p = re.sub(r"^com\.apple\.", "", p)
+    return p if len(p) <= cap else p[:cap - 3] + "..."
+
+
 def render_blockers():
     shown, using = [], []
     for a in load_assertions():
@@ -1458,14 +1470,16 @@ def render_blockers():
         L.append("Nothing is blocking sleep.")
     else:
         shown.sort(key=lambda a: (BLOCKER_TYPES[a.atype] != "blocks ALL sleep", -a.held))
-        L.append(f"  {'process':<15}{'kind':<19}{'what':<38}{'held':>7}  releases")
-        for a in shown:
-            what = norm_name(a)
+        procs = [full_proc(a) for a in shown]
+        w = max(len("process"), *map(len, procs))
+        L.append(f"  {'process':<{w}}  {'kind':<17}  {'held':>6}  releases")
+        for a, proc in zip(shown, procs):
+            what = norm_name(a, None)
             if a.for_pid:
                 what += f" (for {proc_name(a.for_pid)})"
             rel = f"in {fmt_dur(a.timeout)}" if a.timeout else "—"
-            L.append(f"  {a.proc[:14]:<15}{BLOCKER_TYPES[a.atype]:<19}{what[:37]:<38}"
-                     f"{fmt_dur(a.held):>7}  {rel}")
+            L.append(f"  {proc:<{w}}  {BLOCKER_TYPES[a.atype]:<17}  {fmt_dur(a.held):>6}  {rel}")
+            L += textwrap.wrap(what, 94, initial_indent="      ", subsequent_indent="      ")
         L.append("")
         hard = sorted({a.proc for a in shown if a.atype == "PreventSystemSleep"})
         if hard:
