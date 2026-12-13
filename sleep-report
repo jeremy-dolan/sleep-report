@@ -2147,7 +2147,11 @@ def load_model(window_start=None, use_lid=True, quiet=False):
         if today:
             today.result()
     if not pm.trans:
-        raise SystemExit("no sleep/wake events found in powerd's log")
+        if pm.first is None:
+            raise SystemExit("no sleep/wake events found in powerd's log")
+        # e.g. right after a macOS upgrade, which starts powerd's log afresh
+        raise SystemExit(f"no sleep/wake events yet: powerd's log only goes back to "
+                         f"{fmt_t(pm.first)}, and the Mac hasn't slept since then")
     # a window needs the lid state from before it starts; days past LID_KEEP_DAYS
     # would be pruned and looked up again on every run
     lo = pm.first if window_start is None else max(window_start, pm.first) - 86400
