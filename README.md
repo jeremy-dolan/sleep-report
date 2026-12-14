@@ -12,9 +12,10 @@ sleep-report --blockers      # what is blocking sleep right now
 sleep-report --settings      # power settings and what each one does
 ```
 
-Python 3, standard library only, no root needed. Data comes from powerd's log
-(`/var/log/powermanagement`, or `pmset -g log` as a fallback), the unified log,
-and the powerlog database. Sleep history goes back about two weeks.
+Tested on macOS 26 and 27. Python 3, standard library only, no root needed.
+Data comes from powerd's log (`/var/log/powermanagement`, or `pmset -g log` as
+a fallback), the unified log, and the powerlog database. Sleep history goes
+back about two weeks.
 
 ## Example
 
