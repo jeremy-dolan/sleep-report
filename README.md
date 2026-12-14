@@ -24,15 +24,15 @@ A night when a USB receiver kept a closed laptop awake:
 ```
 % sleep-report
 Sleep sessions >1h since Sun 03/08 00:00:
- #  start       end          duration  asleep  wakes  note
- 8  03/11 01:42 03/11 10:04     8h21m     99%     28  ⚠ battery drain 3.1%/h
- 7  03/12 00:19 03/12 11:26    11h06m     99%     42
- 6  03/12 19:43 03/12 23:01     3h18m      4%     36  ⚠ 4 long dark wakes
- 5  03/13 02:33 03/13 09:10     6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
- 4  03/13 10:36 03/13 14:45     4h09m     99%     12
- 3  03/13 19:39 03/13 22:39     3h00m     71%     13  ⚠ awake 47m lid closed
- 2  03/14 00:41 03/14 08:50     8h08m    100%     25
- 1  03/14 11:42 03/14 22:41    10h58m     99%     46
+ #  start        end          length  asleep  wakes  note
+ 8  03/11 01:42  03/11 10:04   8h21m     99%     28  ⚠ battery drain 3.1%/h
+ 7  03/12 00:19  03/12 11:26  11h06m     99%     42
+ 6  03/12 19:43  03/12 23:01   3h18m      4%     36  ⚠ 4 long dark wakes
+ 5  03/13 02:33  03/13 09:10   6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
+ 4  03/13 10:36  03/13 14:45   4h09m     99%     12
+ 3  03/13 19:39  03/13 22:39   3h00m     71%     13  ⚠ awake 47m lid closed
+ 2  03/14 00:41  03/14 08:50   8h08m    100%     25
+ 1  03/14 11:42  03/14 22:41  10h58m     99%     46
 
 Report on one session (2), a range (1-3), a few (2,4), or "all".
   w  report on a time window
