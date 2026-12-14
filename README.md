@@ -34,11 +34,16 @@ Sleep sessions >1h since Sun 03/08 00:00:
  2  03/14 00:41  03/14 08:50   8h08m    100%     25
  1  03/14 11:42  03/14 22:41  10h58m     99%     46
 
-Report on one session (2), a range (1-3), a few (2,4), or "all".
-  w  report on a time window
-  b  view current sleep blockers
-  s  view power settings
-  q  quit
+Sleep sessions <1h: 12 ('a' or --all to show)
+
+Reports:
+  choose a session (2), a range (1-3), a few (2,4), or "all"
+  'w' to select by time window
+
+Other:
+  'b' view current sleep blockers
+  's' view power settings
+  'q' quit
 Choice [1]: 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
