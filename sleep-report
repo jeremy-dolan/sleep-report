@@ -2037,14 +2037,8 @@ older than ~14 days."""
 
 # --------------------------------------------------------------------- main
 
-MENU = """Reports:
-  choose a session (2), a range (1-3), a few (2,4), or "all"
-  'w' to select by time window
-
-Other:
-  'b' view current sleep blockers
-  's' view power settings
-  'q' quit"""
+MENU_REPORT = "Report: session # · range 1-3 · list 2,4 · all · w time window"
+MENU_OTHER = "Other:  b sleep blockers now · s power settings"
 
 
 def ask_window(model):
@@ -2090,19 +2084,15 @@ def start_screen(model, sessions, verbose, short=False):
     while True:
         if show:
             print(listing)
-            print()
-            # say how many short sleeps the list leaves out, even none (not when
-            # it lists them: after 'a', or when there are only short ones)
+            # a footnote row for the short sleeps the list leaves out
             if hidden:
-                print(f"Sleep sessions <1h: {hidden} ('a' or --all to show)")
-                print()
-            elif not short and all(st.dur > SHORT_SESSION for _, _, st in rows):
-                print("Sleep sessions <1h: none")
-                print()
-            print(MENU)
+                print(f"    + {hidden} sleep{'s' if hidden > 1 else ''} under 1h, not shown (a)")
+            print()
+            print(MENU_REPORT)
+            print(MENU_OTHER + (" · a show short sleeps" if hidden else ""))
             show = False
         try:
-            c = input("Choice [1]: ").strip().lower()
+            c = input("Choice [Enter = 1]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return

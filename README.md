@@ -33,18 +33,11 @@ Sleep sessions >1h since Sun 03/08 00:00:
  3  03/13 19:39  03/13 22:39   3h00m     71%     13  ⚠ awake 47m lid closed
  2  03/14 00:41  03/14 08:50   8h08m    100%     25
  1  03/14 11:42  03/14 22:41  10h58m     99%     46
+    + 12 sleeps under 1h, not shown (a)
 
-Sleep sessions <1h: 12 ('a' or --all to show)
-
-Reports:
-  choose a session (2), a range (1-3), a few (2,4), or "all"
-  'w' to select by time window
-
-Other:
-  'b' view current sleep blockers
-  's' view power settings
-  'q' quit
-Choice [1]: 5
+Report: session # · range 1-3 · list 2,4 · all · w time window
+Other:  b sleep blockers now · s power settings · a show short sleeps
+Choice [Enter = 1]: 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
 Began    lid closed — did not sleep
