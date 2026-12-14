@@ -50,10 +50,14 @@ def fmt_dur(s):
 
 
 def fmt_hm(s):
-    """Whole minutes, hours unbounded (7h05m, 12m, 103h20m), so in a right-aligned
-    column a longer field always means a longer span."""
-    h, m = divmod(int(round(max(s, 0) / 60)), 60)
-    return f"{h}h{m:02d}m" if h else f"{m}m"
+    """Hours and whole minutes, hours unbounded (7h05m, 0h12m, 103h20m), so in a
+    right-aligned column a longer field always means a longer span. Under a
+    minute, seconds alone (4s), so the shortest sleeps stand out."""
+    s = int(round(max(s, 0)))
+    if s < 60:
+        return f"{s}s"
+    h, m = divmod(int(round(s / 60)), 60)
+    return f"{h}h{m:02d}m"
 
 
 def lt(ts):
@@ -912,7 +916,9 @@ class Model:
             cur.end = s.end
         if cur:
             close("ongoing" if cur.end >= NOW - 60 else "end of log")
-        return [x for x in out if x.end - x.start >= 60]
+        # under a minute, keep only real sleeps (drop brief unused wakes between uses)
+        return [x for x in out if x.end - x.start >= 60 or
+                any(s.state == "ASLEEP" for s in self.segs_in(x.start, x.end))]
 
     def end_label(self, seg):
         """What ended a session (seg is the first stretch of use), as a cause in
