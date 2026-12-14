@@ -1539,10 +1539,10 @@ def render_full(model, st, verbose=False):
     if stuck:
         up = union_secs([sp for h in stuck for sp in h.spans])
         n = len({w for h in stuck for w in h.wakes})
-        L.append(f"⚠  BACKGROUND TASK{'S' if len(stuck) > 1 else ''} KEPT THE MAC UP {fmt_dur(up)}")
-        L.append(f"   During {n} dark wake{'s' if n > 1 else ''} (the Mac up in the background, "
-                 f"screen off), it stayed")
-        L.append(f"   up as long as {'these tasks' if len(stuck) > 1 else 'this task'} ran:")
+        L.append(f"⚠  BACKGROUND TASK{'S' if len(stuck) > 1 else ''} BLOCKED SLEEP {fmt_dur(up)}")
+        L.append(f"   During {n} dark wake{'s' if n > 1 else ''} (Mac wakes for background work, "
+                 f"screen remains off),")
+        L.append(f"   {'these tasks' if len(stuck) > 1 else 'this task'} stopped it from going back to sleep:")
         for h in stuck[:5]:
             name = f"{h.app}  ({h.task})" if h.task else h.app
             L.append(f"     {name[:60]:<60}{fmt_dur(h.secs):>7}")
