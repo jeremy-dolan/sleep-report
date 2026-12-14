@@ -1908,13 +1908,13 @@ def render_list(model, sessions, short=False):
     shown = [st for st in stats if short or st.dur > SHORT_SESSION]
     L = [f"Sleep sessions{'' if short else f' >{SHORT_SESSION // 3600}h'} "
          f"since {fmt_t(model.pm.first)}:",
-         f"  {'#':>2}  {'start':<16}{'end':<16}{'duration':>9}{'asleep':>8}{'wakes':>7}  note"]
+         f"{'#':>2}  {'start':<12}{'end':<12}{'duration':>9}{'asleep':>8}{'wakes':>7}  note"]
     rows, lines = [], []
     for i, st in enumerate(shown, 1):
         sp = st.span
         rows.append((i, sp, st))
-        end = "now" if sp.ended == "ongoing" else fmt_t(sp.end)
-        lines.append(f"  {i:>2}  {fmt_t(sp.start):<16}{end:<16}{fmt_hm(st.dur):>9}"
+        end = "now" if sp.ended == "ongoing" else lt(sp.end).strftime("%m/%d %H:%M")
+        lines.append(f"{i:>2}  {lt(sp.start).strftime('%m/%d %H:%M'):<12}{end:<12}{fmt_hm(st.dur):>9}"
                      f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
     return "\n".join(L + lines[::-1]), rows, len(stats) - len(shown)
 
