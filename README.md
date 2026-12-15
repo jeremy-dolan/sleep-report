@@ -17,9 +17,9 @@ Data comes from powerd's log (`/var/log/powermanagement`, or `pmset -g log` as
 a fallback), the unified log, and the powerlog database. Sleep history goes
 back about two weeks.
 
-## Example
+## Examples
 
-A night when a USB receiver kept a closed laptop awake:
+With no options, `sleep-report` lists recent sleep sessions to pick from:
 
 ```
 % sleep-report
@@ -37,6 +37,13 @@ Sleep sessions >1h since Sun 03/08 00:00:
 
 Report: session # · range 1-3 · list 2,4 · all · w time window
 Other:  b sleep blockers now · s power settings · a show short sleeps
+Choice [Enter = 1]:
+```
+
+<details>
+<summary>Session 5: a USB receiver kept a closed laptop awake</summary>
+
+```
 Choice [Enter = 1]: 5
 
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
@@ -98,6 +105,89 @@ Scheduled wakes
   upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer
                   Sun 03/15 11:42  wake — acmd.alarm
 ```
+
+</details>
+
+<details>
+<summary>A more typical night: background tasks kept the Mac up for hours</summary>
+
+```
+% sleep-report --nights 1
+Session  Tue 12/15 00:31:51 → Tue 12/15 09:25:54  (8h54m)
+Began    sleep command (pid 612)
+Ended    keyboard, mouse or trackpad (device not recorded)
+
+⚠  BACKGROUND TASKS BLOCKED SLEEP 3h28m
+   During 5 dark wakes, these tasks kept the Mac from going back to sleep:
+     mediaanalysisd  (photos.richcaption)                          1h39m
+     Safari  (SafeBrowsing.BrowsingDatabases.Update)               1h18m
+     mlhost  (telemetry.daily)                                     1h09m
+     corespotlight  (knowledge)                                    1h00m
+   --list shows whether the same tasks do this on other nights.
+
+Time     asleep 5h01m (56%) · dark wakes 3h52m (44%)
+Battery  on AC (100%)
+
+Timeline 00    01    02    03    04    05    06    07    08    09    
+         ████···▅··▃···▃·····▃······▅▅▅▅▅▅▅···▃▅▅▅▅▅▅·▃·▅▅▅▅▅▅▅▃▃████
+         · asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use
+
+Wakes    21 dark wakes, 3h52m in total
+  cause                                          n    time  requested by (top)
+  Power Nap maintenance                         17   1h40m  imageplaygroundd.defaultEventConsumer, acmd.alarm
+  scheduled timer                                4   2h12m  intelligenceflow.toolbox.update.fastpass
+  ⚠ long dark wakes (> 5 min)
+    01:13   5m18s  kept up by XProtect (3m04s)
+    04:30   1h09m  kept up by mlhost (whole time), mediaanalysisd (1h03m)
+    06:17   1h01m  kept up by corespotlight (1h00m), mediaanalysisd (35m)
+    07:51   1h10m  kept up by Safari (whole time)
+    09:18   7m53s  kept up by Safari (whole time)
+
+Background work during dark wakes (from power assertions)
+  task                                                           runs   awake
+  mediaanalysisd.photos.richcaption                                 2   1h39m
+  Safari.SafeBrowsing.BrowsingDatabases.Update                      2   1h18m
+  mlhost.telemetry.daily                                            2   1h09m
+  corespotlight.knowledge                                           1   1h00m
+  signpost.signpost_reporter_activity                               1     16m
+  spotlightknowledged.pipelines.all.reindex.c                      46     11m
+  biomesyncd.periodic-sync                                          8   7m45s
+  apsd-waitingformessages-push.apple.com                           63   6m56s
+
+CPU (minutes; powerlog covers 100% of this span)
+  process                          total
+  corespotlightd                    45.3
+  spotlightknowledged               43.2
+  mediaanalysisd                    38.7
+  com.anthropic.aibo.macOS          22.0
+  tgondeviceinferenceproviderse     18.7
+  Firefox                           17.1
+  kernel_task                       15.2
+  photolibraryd                      6.6
+
+Network (Wi-Fi + wired)
+  process                               in       out
+  mobileactivationd               338.4 MB   16.1 MB
+  Firefox                          42.8 MB   49.6 MB
+  com.anthropic.aibo.macOS          6.8 MB    4.5 MB
+  Dropbox                           2.1 MB    5.6 MB
+  datausage.dns.multicast           3.3 MB    592 KB
+  com.google.GoogleUpdater          2.9 MB    119 KB
+  com.google.drivefs                1.2 MB    982 KB
+  homed                             1.2 MB     52 KB
+
+Scheduled wakes
+  fired in span:    11× imageplaygroundd.defaultEventConsumer
+                     4× intelligenceflow.toolbox.update.fastpass
+                     2× acmd.alarm
+                     2× powerd (CSPNEvaluation)
+                     1× calaccessd.travelEngine.periodicRefreshTimer
+                     1× notificationcenter.dnd
+  upcoming:       Tue 12/15 17:39  wake — calaccessd.travelEngine.periodicRefreshTimer
+                  Tue 12/15 18:51  wake — osanalytics.hardhighengagementtimer
+```
+
+</details>
 
 ## Sleep blockers right now
 
