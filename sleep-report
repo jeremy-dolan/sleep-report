@@ -636,12 +636,30 @@ BG_TYPES = {"BackgroundTask", "ApplePushServiceTask", "SystemIsActive", "Mainten
 START_ACTIONS = {"Created", "TurnedOn"}
 END_ACTIONS = {"Released", "TimedOut", "TurnedOff", "CapExpired", "ClientDied"}
 
-APP_NAMES = {
-    "com.anthropic.claudefordesktop": "Claude", "org.mozilla.firefox": "Firefox",
-    "com.googlecode.iterm2": "iTerm2", "com.utmapp.UTM": "UTM",
-    "com.getdropbox.dropbox": "Dropbox", "com.apple.WindowServer": "WindowServer",
-    "com.apple.kernel_task": "kernel_task", "com.apple.Safari": "Safari",
-}
+_bundle_names = None
+
+
+def bundle_names():
+    """Bundle ID (lowercase) -> app name as Finder shows it, from one Spotlight
+    query for every app. Uses the .app file name, not Info.plist: some apps keep
+    an internal name there (Claude Duet's CFBundleName is "Aibo"). Empty if
+    Spotlight is off or fails."""
+    global _bundle_names
+    if _bundle_names is None:
+        _bundle_names = {}
+        sep = "   kMDItemCFBundleIdentifier = "
+        try:
+            out = subprocess.run(
+                ["mdfind", "-attr", "kMDItemCFBundleIdentifier",
+                 "kMDItemContentType == 'com.apple.application-bundle'"],
+                capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        for line in out.splitlines():
+            path, _, bid = line.rpartition(sep)
+            if path.endswith(".app") and bid and bid != "(null)":
+                _bundle_names.setdefault(bid.lower(), os.path.basename(path)[:-4])
+    return _bundle_names
 
 
 def app_name(raw):
@@ -649,8 +667,10 @@ def app_name(raw):
         return "?"
     m = re.match(r"^application\.(.+?)\.\d+\.\d+$", raw)
     b = m.group(1) if m else raw
-    if b in APP_NAMES:
-        return APP_NAMES[b]
+    if "." in b:
+        name = bundle_names().get(b.lower())
+        if name:
+            return name
     if b.startswith("com.apple."):
         return b[len("com.apple."):]
     return b

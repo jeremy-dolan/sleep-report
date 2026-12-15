@@ -159,7 +159,7 @@ CPU (minutes; powerlog covers 100% of this span)
   corespotlightd                    45.3
   spotlightknowledged               43.2
   mediaanalysisd                    38.7
-  com.anthropic.aibo.macOS          22.0
+  Claude Duet                       22.0
   tgondeviceinferenceproviderse     18.7
   Firefox                           17.1
   kernel_task                       15.2
@@ -169,11 +169,11 @@ Network (Wi-Fi + wired)
   process                               in       out
   mobileactivationd               338.4 MB   16.1 MB
   Firefox                          42.8 MB   49.6 MB
-  com.anthropic.aibo.macOS          6.8 MB    4.5 MB
+  Claude Duet                       6.8 MB    4.5 MB
   Dropbox                           2.1 MB    5.6 MB
   datausage.dns.multicast           3.3 MB    592 KB
-  com.google.GoogleUpdater          2.9 MB    119 KB
-  com.google.drivefs                1.2 MB    982 KB
+  GoogleUpdater                     2.9 MB    119 KB
+  Google Drive                      1.2 MB    982 KB
   homed                             1.2 MB     52 KB
 
 Scheduled wakes
