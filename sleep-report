@@ -1546,16 +1546,14 @@ def render_full(model, st, verbose=False):
         up = union_secs([sp for h in stuck for sp in h.spans])
         n = len({w for h in stuck for w in h.wakes})
         L.append(f"⚠  BACKGROUND TASK{'S' if len(stuck) > 1 else ''} BLOCKED SLEEP {fmt_dur(up)}")
-        L.append(f"   During {n} dark wake{'s' if n > 1 else ''} (Mac wakes for background work, "
-                 f"screen remains off),")
-        L.append(f"   {'these tasks' if len(stuck) > 1 else 'this task'} stopped it from going back to sleep:")
+        L.append(f"   During {n} dark wake{'s' if n > 1 else ''}, "
+                 f"{'these tasks' if len(stuck) > 1 else 'this task'} kept the Mac from going back to sleep:")
         for h in stuck[:5]:
             name = f"{h.app}  ({h.task})" if h.task else h.app
             L.append(f"     {name[:60]:<60}{fmt_dur(h.secs):>7}")
         if len(stuck) > 5:
             L.append(f"     ... {len(stuck) - 5} more")
-        L.append("   A maintenance wake normally lasts a minute or two. If the same task shows up")
-        L.append("   here night after night, it is probably stuck; restarting the Mac often clears it.")
+        L.append("   --list shows whether the same tasks do this on other nights.")
         L.append("")
 
     d = st.dur
@@ -1581,8 +1579,7 @@ def render_full(model, st, verbose=False):
         L.append(f"{'Wakes':<9}" + ("no dark wakes" if st.brief else "none") +
                  (" (never slept)" if st.asleep == 0 else ""))
     else:
-        L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wake{'s' if len(st.darkwakes) > 1 else ''} "
-                 f"(awake in the background, screen off), "
+        L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wake{'s' if len(st.darkwakes) > 1 else ''}, "
                  f"{fmt_dur(sum(s.dur for s, _, _ in st.darkwakes))} in total")
         groups = collections.OrderedDict()
         for s, cause, req in st.darkwakes:
@@ -2173,7 +2170,8 @@ def load_model(window_start=None, use_lid=True, quiet=False):
 def main():
     ap = argparse.ArgumentParser(
         description="Report macOS sleep and wake activity (dark wakes, wake causes, "
-                    "sleep blockers, and per-process CPU and network).",
+                    "sleep blockers, and per-process CPU and network). A dark wake is when "
+                    "the Mac wakes from sleep for background work and the screen stays off.",
         epilog="With no options in a terminal, lists recent sleep sessions to pick from, "
                "with options for a time window, sleep blockers right now, or power settings.")
     g = ap.add_mutually_exclusive_group()
