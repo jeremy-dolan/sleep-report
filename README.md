@@ -42,7 +42,7 @@ Choice [Enter = 1]:
 ```
 
 <details>
-<summary>Session 5: a USB receiver kept a closed laptop awake</summary>
+<summary>Example report: a USB receiver kept a closed laptop awake (Session #5)</summary>
 
 ```
 Choice [Enter = 1]: 5
@@ -113,7 +113,7 @@ Scheduled wakes
 </details>
 
 <details>
-<summary>A more typical night: background tasks kept the Mac up for hours</summary>
+<summary>Example report: a night with heavy background tasks</summary>
 
 ```
 % sleep-report --nights 1
