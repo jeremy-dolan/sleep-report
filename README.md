@@ -79,16 +79,16 @@ Kept awake by (sleep blockers while awake with the lid closed)
     coreaudiod: audio → USB Speakers
     ... 7 more
 
-CPU (minutes; powerlog covers 100% of this span)
+CPU time (powerlog covers 100% of this span)
   process                          total
-  Firefox                          177.1
-  WindowServer                      93.4
-  kernel_task                       43.6
-  AmbientDisplayAgent               36.5
-  UTM                               32.9
-  airportd                          28.2
-  notificationcenterui.agent        25.9
-  iTerm                             17.4
+  Firefox                          2h57m
+  WindowServer                     1h33m
+  kernel_task                        43m
+  AmbientDisplayAgent                36m
+  UTM                                32m
+  airportd                           28m
+  notificationcenterui.agent         25m
+  iTerm                              17m
 
 Network (Wi-Fi + wired)
   process                               in       out
@@ -155,16 +155,16 @@ Background work during dark wakes (from power assertions)
   biomesyncd.periodic-sync                                          8   7m45s
   apsd-waitingformessages-push.apple.com                           63   6m56s
 
-CPU (minutes; powerlog covers 100% of this span)
+CPU time (powerlog covers 100% of this span)
   process                          total
-  corespotlightd                    45.3
-  spotlightknowledged               43.2
-  mediaanalysisd                    38.7
-  Claude Duet                       22.0
-  tgondeviceinferenceproviderse     18.7
-  Firefox                           17.1
-  kernel_task                       15.2
-  photolibraryd                      6.6
+  corespotlightd                     45m
+  spotlightknowledged                43m
+  mediaanalysisd                     38m
+  Claude Duet                        21m
+  tgondeviceinferenceproviderse      18m
+  Firefox                            17m
+  kernel_task                        15m
+  photolibraryd                    6m39s
 
 Network (Wi-Fi + wired)
   process                               in       out

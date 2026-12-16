@@ -619,7 +619,8 @@ def norm_name(a, limit=58):
         return m.group(1)
     n = re.sub(r"^DASActivity:\d+:", "", n)
     n = re.sub(r"NSURLSessionTask [0-9A-F-]{36}( \(PowerNap\))?", "network transfer", n)
-    n = re.sub(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", "...", n)
+    # a UUID becomes "...", taking the dots around it ("x.UUID.y" -> "x...y", not "x.....y")
+    n = re.sub(r"\.?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\.?", "...", n)
     n = re.sub(r"^com\.apple\.", "", n)
     return n[:limit]
 
@@ -1714,12 +1715,12 @@ def render_full(model, st, verbose=False):
         # A session is all dark-wake time, so the asleep share is always ~100%;
         # only a --last/--since window mixes awake and asleep running time.
         mixed = not sp.is_session
-        L.append(f"CPU (minutes; {covtxt})")
+        L.append(f"CPU time ({covtxt})")
         L.append(f"  {'process':<30}{'total':>8}" + (f"{'asleep*':>10}" if mixed else ""))
         for n, v in tot.most_common(8):
             if v < 6:
                 break
-            L.append(f"  {n[:29]:<30}{v / 60:>8.1f}" + (f"{pct(c_sl[n], v):>10}" if mixed else ""))
+            L.append(f"  {n[:29]:<30}{fmt_dur(v):>8}" + (f"{pct(c_sl[n], v):>10}" if mixed else ""))
         L.append("")
         n_in, n_out, n_sl = collections.Counter(), collections.Counter(), collections.Counter()
         for (ts, te, name), (bi, bo) in net.items():
