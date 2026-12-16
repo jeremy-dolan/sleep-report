@@ -60,9 +60,11 @@ Ended    lid opened
 Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h38m (100%)
 Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m · 5.6%/h
 
-Timeline 02    03    04    05    06    07    08    09
-         ████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████
-         · asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use
+Timeline     02    03    04    05    06    07    08    09
+  in use     ███▌                                       █████
+  full wake     ▐███████████████████████████████████████
+  dark wake
+  asleep
 
 Wakes    none
 
@@ -129,9 +131,10 @@ Ended    keyboard, mouse or trackpad (device not recorded)
 Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
 Battery  on AC (100%)
 
-Timeline 00    01    02    03    04    05    06    07    08    09    
-         ████···▅··▃···▃·····▃······▅▅▅▅▅▅▅···▃▅▅▅▅▅▅·▃·▅▅▅▅▅▅▅▃▃████
-         · asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use
+Timeline     00    01    02    03    04    05    06    07    08    09
+  in use     ███▌                                                    ▐███
+  dark wake         █  ▐   █     ▌      ███████   ▐██████ ▌ ███████▌▐▌
+  asleep        ▐███ ██▌███ █████▐██████       ███▌      █▐█       ▐▌
 
 Wakes    21 dark wakes, 3h53m in total
   cause                                          n    time  requested by (top)

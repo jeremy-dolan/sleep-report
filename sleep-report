@@ -1591,10 +1591,9 @@ def render_full(model, st, verbose=False):
     L.append(f"{'Battery':<9}{battery_line(st)}")
     if st.dur >= 3600:  # shorter spans are mostly padding at hour resolution
         L.append("")
-        ruler, strip = timeline(model, sp.start, sp.end, tl_step(st.dur))
-        L.append(f"{'Timeline':<9}{ruler}")
-        L.append(f"{'':<9}{strip}")
-        L.append(f"{'':<9}{TL_LEGEND}")
+        ruler, rows = timeline(model, sp.start, sp.end, tl_step(st.dur))
+        L.append(f"{'Timeline':<13}{ruler}".rstrip())
+        L += [f"  {label:<11}{strip}".rstrip() for label, strip in rows]
     L.append("")
 
     # wakes
@@ -1763,7 +1762,6 @@ def render_full(model, st, verbose=False):
 
 TL_STEPS = (300, 600, 900, 1800, 3600)  # candidate cell sizes, seconds
 TL_WIDTH = 72  # max cells per strip
-TL_LEGEND = "· asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use"
 
 
 def tl_step(seconds):
@@ -1772,48 +1770,66 @@ def tl_step(seconds):
     return next((s for s in TL_STEPS if span / s <= TL_WIDTH), TL_STEPS[-1])
 
 
-def timeline(model, a, b, step):
-    """(ruler, strip) for [a, b] widened to whole hours, one character per cell.
+TL_ROWS = ("in use", "full wake", "dark wake", "asleep")
+TL_HALF = {(False, False): " ", (True, False): "▌", (False, True): "▐", (True, True): "█"}
 
-    Wakes under a minute are hidden (every night has dozens of 2-second timer
-    wakes; showing them makes a healthy night look busy).
+
+def timeline(model, a, b, step):
+    """(ruler, [(label, strip), ...]) for [a, b] widened to whole hours: one row
+    per state, one character per `step`, each character two half-step slots.
+    Each slot is drawn in exactly one row, so the rows read like a sleep-depth
+    chart. The "full wake" row (fully awake with the lid closed, nobody using
+    it) is left out when empty.
+
+    A slot counts as a wake only if the Mac was up for over a minute of it
+    (every night has dozens of 2-second timer wakes; showing them makes a
+    healthy night look busy).
     """
     t0 = dt.datetime.fromtimestamp(a).replace(minute=0, second=0, microsecond=0).timestamp()
     t1 = dt.datetime.fromtimestamp(b).replace(minute=0, second=0, microsecond=0).timestamp()
     if t1 < b:
         t1 += 3600
-    cells, starts = [], []
-    t = t0
-    while t < t1:
-        e = t + step
-        starts.append(t)
+    half = step / 2
+
+    def slot(t):
+        """Index into TL_ROWS for the slot starting at t, or None for no data
+        (before the log starts, or in the future)."""
+        e = t + half
         ss = [] if t >= NOW or e <= model.pm.first else model.segs_in(t, e)
+        if not ss:
+            return None
         user = sum(s.dur for s in ss if s.user)
         closed = sum(s.dur for s in ss if s.state == "AWAKE_CLOSED")
         # awake but not in use (e.g. woken by a display's presence sensor) draws
         # like a dark wake: the Mac was up, nobody was using it
         dark = sum(s.dur for s in ss if s.state == "DARK" or (s.awake and not s.user
                                                               and s.state != "AWAKE_CLOSED"))
-        if not ss:
-            cells.append(" ")  # no data: before the log starts, or in the future
-        elif user > 60:
-            cells.append("█")
-        elif closed > 60:
-            cells.append("▓")
-        elif dark < 60:
-            cells.append("·")
-        else:
-            cells.append("▃" if dark < step / 2 else "▅")
-        t = e
+        asleep = sum(s.dur for s in ss if s.state == "ASLEEP")
+        for k, v in enumerate((user, closed, dark)):
+            if v > 60:
+                return k
+        if asleep:
+            return 3
+        return max(range(3), key=lambda k: (user, closed, dark)[k])
+
+    starts, picks = [], []
+    t = t0
+    while t < t1:
+        starts.append(t)
+        picks.append((slot(t), slot(t + half)))
+        t += step
+    rows = [(label, "".join(TL_HALF[(p == k, q == k)] for p, q in picks))
+            for k, label in enumerate(TL_ROWS)]
+    rows = [r for r in rows if r[0] != "full wake" or r[1].strip()]
     # hour labels: two digits at each cell that starts an hour, if there's room
     # (with a gap after the previous label)
-    ruler = [" "] * len(cells)
+    ruler = [" "] * len(picks)
     for i, t in enumerate(starts):
         d = dt.datetime.fromtimestamp(t)
-        if d.minute or i + 2 > len(cells) or (i and ruler[i - 1] != " "):
+        if d.minute or i + 2 > len(picks) or (i and ruler[i - 1] != " "):
             continue
         ruler[i:i + 2] = f"{d.hour:02d}"
-    return "".join(ruler), "".join(cells)
+    return "".join(ruler), rows
 
 
 def fmt_rate(d):
@@ -1891,11 +1907,10 @@ def render_summary(model, stats):
     step = tl_step(max(st.dur for st in stats))
     L.append("Timelines")
     for st in stats:
-        ruler, strip = timeline(model, st.span.start, st.span.end, step)
-        L.append(f"  {'':<11}{ruler}")
-        L.append(f"  {lt(st.span.start).strftime('%a %m/%d'):<11}{strip}")
-    L.append(f"  {'':<11}{TL_LEGEND}")
-    L.append("")
+        ruler, rows = timeline(model, st.span.start, st.span.end, step)
+        L.append(f"  {lt(st.span.start).strftime('%a %m/%d'):<11}{ruler}".rstrip())
+        L += [f"  {label:<11}{strip}".rstrip() for label, strip in rows]
+        L.append("")
     tot_sl = collections.Counter()
     for st in stats:
         _, net, _ = powerlog_query(st.span.start, st.span.end)
