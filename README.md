@@ -29,7 +29,7 @@ Sleep sessions >1h since Sun 03/08 00:00:
  8  03/11 01:42  03/11 10:04   8h21m     99%     28  ⚠ battery drain 3.1%/h
  7  03/12 00:19  03/12 11:26  11h06m     99%     42
  6  03/12 19:43  03/12 23:01   3h18m      4%     36  ⚠ 4 long dark wakes
- 5  03/13 02:33  03/13 09:10   6h37m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
+ 5  03/13 02:33  03/13 09:10   6h38m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
  4  03/13 10:36  03/13 14:45   4h09m     99%     12
  3  03/13 19:39  03/13 22:39   3h00m     71%     13  ⚠ awake 47m lid closed
  2  03/14 00:41  03/14 08:50   8h08m    100%     25
@@ -47,7 +47,7 @@ Choice [Enter = 1]:
 ```
 Choice [Enter = 1]: 5
 
-Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h37m)
+Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h38m)
 Began    lid closed — did not sleep
 Ended    lid opened
 
@@ -56,7 +56,7 @@ Ended    lid opened
    Each time: HID input from "USB Receiver" (2,328×) → counted as user activity
    → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.
 
-Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h37m (100%)
+Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h38m (100%)
 Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m · 5.6%/h
 
 Timeline 02    03    04    05    06    07    08    09
@@ -83,12 +83,12 @@ CPU time (powerlog covers 100% of this span)
   process                          total
   Firefox                          2h57m
   WindowServer                     1h33m
-  kernel_task                        43m
-  AmbientDisplayAgent                36m
-  UTM                                32m
-  airportd                           28m
-  notificationcenterui.agent         25m
-  iTerm                              17m
+  kernel_task                      0h44m
+  AmbientDisplayAgent              0h37m
+  UTM                              0h33m
+  airportd                         0h28m
+  notificationcenterui.agent       0h26m
+  iTerm                            0h17m
 
 Network (Wi-Fi + wired)
   process                               in       out
@@ -126,23 +126,23 @@ Ended    keyboard, mouse or trackpad (device not recorded)
      corespotlight  (knowledge)                                    1h00m
    --list shows whether the same tasks do this on other nights.
 
-Time     asleep 5h01m (56%) · dark wakes 3h52m (44%)
+Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
 Battery  on AC (100%)
 
 Timeline 00    01    02    03    04    05    06    07    08    09    
          ████···▅··▃···▃·····▃······▅▅▅▅▅▅▅···▃▅▅▅▅▅▅·▃·▅▅▅▅▅▅▅▃▃████
          · asleep  ▃ up briefly  ▅ up most of the cell  ▓ awake, lid closed  █ in use
 
-Wakes    21 dark wakes, 3h52m in total
+Wakes    21 dark wakes, 3h53m in total
   cause                                          n    time  requested by (top)
-  Power Nap maintenance                         17   1h40m  imageplaygroundd.defaultEventConsumer, acmd.alarm
+  Power Nap maintenance                         17   1h41m  imageplaygroundd.defaultEventConsumer, acmd.alarm
   scheduled timer                                4   2h12m  intelligenceflow.toolbox.update.fastpass
   ⚠ long dark wakes (> 5 min)
-    01:13   5m18s  kept up by XProtect (3m04s)
+    01:13   0h05m  kept up by XProtect (0h03m)
     04:30   1h09m  kept up by mlhost (whole time), mediaanalysisd (1h03m)
-    06:17   1h01m  kept up by corespotlight (1h00m), mediaanalysisd (35m)
-    07:51   1h10m  kept up by Safari (whole time)
-    09:18   7m53s  kept up by Safari (whole time)
+    06:17   1h02m  kept up by corespotlight (1h00m), mediaanalysisd (0h36m)
+    07:51   1h11m  kept up by Safari (whole time)
+    09:18   0h08m  kept up by Safari (whole time)
 
 Background work during dark wakes (from power assertions)
   task                                                           runs   awake
@@ -150,21 +150,21 @@ Background work during dark wakes (from power assertions)
   Safari.SafeBrowsing.BrowsingDatabases.Update                      2   1h18m
   mlhost.telemetry.daily                                            2   1h09m
   corespotlight.knowledge                                           1   1h00m
-  signpost.signpost_reporter_activity                               1     16m
-  spotlightknowledged.pipelines.all.reindex.c                      46     11m
-  biomesyncd.periodic-sync                                          8   7m45s
-  apsd-waitingformessages-push.apple.com                           63   6m56s
+  signpost.signpost_reporter_activity                               1   0h17m
+  spotlightknowledged.pipelines.all.reindex.c                      46   0h11m
+  biomesyncd.periodic-sync                                          8   0h08m
+  apsd-waitingformessages-push.apple.com                           63   0h07m
 
 CPU time (powerlog covers 100% of this span)
   process                          total
-  corespotlightd                     45m
-  spotlightknowledged                43m
-  mediaanalysisd                     38m
-  Claude Duet                        21m
-  tgondeviceinferenceproviderse      18m
-  Firefox                            17m
-  kernel_task                        15m
-  photolibraryd                    6m39s
+  corespotlightd                   0h45m
+  spotlightknowledged              0h43m
+  mediaanalysisd                   0h39m
+  Claude Duet                      0h22m
+  tgondeviceinferenceproviderse    0h19m
+  Firefox                          0h17m
+  kernel_task                      0h15m
+  photolibraryd                    0h07m
 
 Network (Wi-Fi + wired)
   process                               in       out

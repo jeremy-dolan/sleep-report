@@ -40,9 +40,12 @@ def fmt_dur(s):
     s = int(round(max(s, 0)))
     if s < 60:
         return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m{s % 60:02d}s" if s < 600 else f"{s // 60}m"
-    h, m = divmod(s // 60, 60)
+    if s < 600:
+        return f"{s // 60}m{s % 60:02d}s"
+    m = int(round(s / 60))  # nearest minute, as fmt_hm, so the two agree
+    if m < 60:
+        return f"{m}m"
+    h, m = divmod(m, 60)
     if h < 24:
         return f"{h}h{m:02d}m"
     d, h = divmod(h, 24)
@@ -1504,7 +1507,7 @@ def render_blockers():
             if a.for_pid:
                 what += f" (for {proc_name(a.for_pid)})"
             rel = f"in {fmt_dur(a.timeout)}" if a.timeout else "—"
-            L.append(f"  {proc:<{w}}  {BLOCKER_TYPES[a.atype]:<17}  {fmt_dur(a.held):>6}  {rel}")
+            L.append(f"  {proc:<{w}}  {BLOCKER_TYPES[a.atype]:<17}  {fmt_hm(a.held):>6}  {rel}")
             L += textwrap.wrap(what, 94, initial_indent="      ", subsequent_indent="      ")
         L.append("")
         hard = sorted({a.proc for a in shown if a.atype == "PreventSystemSleep"})
@@ -1570,7 +1573,7 @@ def render_full(model, st, verbose=False):
                  f"{'these tasks' if len(stuck) > 1 else 'this task'} kept the Mac from going back to sleep:")
         for h in stuck[:5]:
             name = f"{h.app}  ({h.task})" if h.task else h.app
-            L.append(f"     {name[:60]:<60}{fmt_dur(h.secs):>7}")
+            L.append(f"     {name[:60]:<60}{fmt_hm(h.secs):>7}")
         if len(stuck) > 5:
             L.append(f"     ... {len(stuck) - 5} more")
         L.append("   --list shows whether the same tasks do this on other nights.")
@@ -1613,7 +1616,7 @@ def render_full(model, st, verbose=False):
         for cause, (n, tsum, reqs, raws) in sorted(groups.items(), key=lambda kv: -kv[1][0]):
             r = ", ".join(k for k, _ in reqs.most_common(2)) or (
                 "—" if cause.startswith("stayed") else "— (hardware)")
-            L.append(f"  {cause[:44]:<44}{n:>4} {fmt_dur(tsum):>7}  {r}")
+            L.append(f"  {cause[:44]:<44}{n:>4} {fmt_hm(tsum):>7}  {r}")
             if verbose:
                 for raw, c in raws.most_common(3):
                     L.append(f"      raw: {raw}  ({c}×)")
@@ -1623,11 +1626,11 @@ def render_full(model, st, verbose=False):
                 kept = kept_up_by(st, s)
                 if kept:
                     what = "kept up by " + ", ".join(
-                        f"{app} ({'whole time' if o >= s.dur - 60 else fmt_dur(o)})"
+                        f"{app} ({'whole time' if o >= s.dur - 60 else fmt_hm(o)})"
                         for app, o in kept)
                 else:
                     what = "ran: " + (", ".join(names) if names else "?")
-                L.append(f"    {fmt_t(s.start, day=False)}  {fmt_dur(s.dur):>6}  {what}")
+                L.append(f"    {fmt_t(s.start, day=False)}  {fmt_hm(s.dur):>6}  {what}")
     if st.brief:
         L.append(f"  {len(st.brief)} brief full wake{'s' if len(st.brief) > 1 else ''}, not used "
                  f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
@@ -1675,7 +1678,7 @@ def render_full(model, st, verbose=False):
         L.append("Background work during dark wakes (from power assertions)")
         L.append(f"  {'task':<62}{'runs':>5} {'awake':>7}")
         for k, h in sorted(st.holds.items(), key=lambda kv: -kv[1].secs)[:8]:
-            L.append(f"  {k[:61]:<62}{h.runs:>5} {fmt_dur(h.secs):>7}")
+            L.append(f"  {k[:61]:<62}{h.runs:>5} {fmt_hm(h.secs):>7}")
         L.append("")
 
     # powerlog
@@ -1720,7 +1723,7 @@ def render_full(model, st, verbose=False):
         for n, v in tot.most_common(8):
             if v < 6:
                 break
-            L.append(f"  {n[:29]:<30}{fmt_dur(v):>8}" + (f"{pct(c_sl[n], v):>10}" if mixed else ""))
+            L.append(f"  {n[:29]:<30}{fmt_hm(v):>8}" + (f"{pct(c_sl[n], v):>10}" if mixed else ""))
         L.append("")
         n_in, n_out, n_sl = collections.Counter(), collections.Counter(), collections.Counter()
         for (ts, te, name), (bi, bo) in net.items():
@@ -1881,7 +1884,7 @@ def render_summary(model, stats):
                 b += " " + fmt_rate(st.drain)
         awake = st.dark + st.closed_awake
         L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_hm(st.dur):>7}"
-                 f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_dur(awake):>8}  "
+                 f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_hm(awake):>8}  "
                  f"{b:<22}{session_note(st)}")
     L.append("")
     # one strip per session, same cell size throughout so rows compare
