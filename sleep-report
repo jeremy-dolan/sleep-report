@@ -2096,6 +2096,28 @@ def ask_window(model):
         return a, f"since {s}"
 
 
+def rule(label=""):
+    """A line across the terminal (at most 100 columns, the report's width) that
+    marks where a report starts, so it's easy to find after scrolling back."""
+    w = min(shutil.get_terminal_size((100, 24)).columns, 100)
+    head = f"── {label} " if label else ""
+    return head + "─" * max(w - len(head), 3)
+
+
+def picks_label(picks):
+    """Rule label for the sessions picked from the list, by number (the report
+    below gives the times)."""
+    if len(picks) == 1:
+        return f"Session {picks[0]}"
+    runs = []  # consecutive numbers as ranges: 1-3, 5
+    for x in picks:
+        if runs and x == runs[-1][1] + 1:
+            runs[-1][1] = x
+        else:
+            runs.append([x, x])
+    return "Sessions " + ", ".join(f"{a}" if a == b else f"{a}-{b}" for a, b in runs)
+
+
 def start_screen(model, sessions, verbose, short=False):
     """With no options in a terminal: the session list, and one prompt that takes
     session numbers or one of the other views."""
@@ -2126,6 +2148,7 @@ def start_screen(model, sessions, verbose, short=False):
             continue
         if c in ("b", "s"):
             print()
+            print(rule())
             print(render_blockers() if c == "b" else render_settings_page())
             return
         if c == "w":
@@ -2133,6 +2156,7 @@ def start_screen(model, sessions, verbose, short=False):
             win = ask_window(model)
             print()
             if win:
+                print(rule())
                 report_window(model, win[0], NOW, win[1], verbose)
                 return
             show = True
@@ -2143,6 +2167,7 @@ def start_screen(model, sessions, verbose, short=False):
         except ValueError as e:
             print(f"  not a session number or option: {e}")
     print()
+    print(rule(picks_label(picks)))
     report_sessions(model, rows, picks, verbose)
 
 

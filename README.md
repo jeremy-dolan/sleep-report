@@ -47,6 +47,7 @@ Choice [Enter = 1]:
 ```
 Choice [Enter = 1]: 5
 
+── Session 5 ───────────────────────────────────────────────────────────────────────────────────────
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h38m)
 Began    lid closed — did not sleep
 Ended    lid opened
