@@ -1380,8 +1380,7 @@ def render_settings_page():
     L += textwrap.wrap(
         "These are the settings as they are now. macOS keeps no history of them, so a "
         "report on an earlier session can't tell whether they were different then. "
-        "← marks settings that can wake the Mac or keep it awake; reports list those "
-        "on their Settings line.", 94)
+        "← marks settings that can wake the Mac or keep it awake.", 94)
     L.append("")
     L.append((f"  {'':<22}" + "".join(f"{h:<{W}}" for h in heads)).rstrip())
     keys = [k for k, *_ in SETTINGS if any(k in prof[c] for c in cols)]
