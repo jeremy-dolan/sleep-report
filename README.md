@@ -124,7 +124,6 @@ Ended    keyboard, mouse or trackpad (device not recorded)
      Safari  (SafeBrowsing.BrowsingDatabases.Update)               1h18m
      mlhost  (telemetry.daily)                                     1h09m
      corespotlight  (knowledge)                                    1h00m
-   --list shows whether the same tasks do this on other nights.
 
 Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
 Battery  on AC (100%)

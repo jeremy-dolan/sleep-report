@@ -1577,7 +1577,6 @@ def render_full(model, st, verbose=False):
             L.append(f"     {name[:60]:<60}{fmt_hm(h.secs):>7}")
         if len(stuck) > 5:
             L.append(f"     ... {len(stuck) - 5} more")
-        L.append("   --list shows whether the same tasks do this on other nights.")
         L.append("")
 
     d = st.dur
