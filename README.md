@@ -200,6 +200,12 @@ how long each blocker has been held, and when it lets go. It leaves out
 blockers that exist only because someone is using the Mac, and says so at the
 bottom.
 
+It also lists any sleep in the last 24 hours that input cancelled: the display
+turned off and straight back on, and the Mac never slept, because a keyboard,
+mouse or game controller sent input at that moment. A cancelled sleep is not a
+wake, so it shows up nowhere else, and nothing is holding an assertion
+afterwards. A game controller with a drifting stick can do this on its own.
+
 ```
 % sleep-report --blockers
 Sleep blockers right now (pmset -g assertions)
@@ -219,6 +225,14 @@ Sleep blockers right now (pmset -g assertions)
 
 Not shown: recent input from "Matias Wired Keyboard" and the display being on. These block
 sleep only while someone is using the Mac.
+
+Sleep cancelled by input in the last 24h (powerd's log)
+
+  Pro Controller (game controller)  00:28, 00:29
+
+Each time, the display turned off and straight back on without the Mac sleeping, because the
+device sent input at that moment. If no one touched it, it is sending input on its own (a game
+controller's stick can drift): unplug it before sleeping.
 ```
 
 ## Settings

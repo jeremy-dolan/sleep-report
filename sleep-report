@@ -1485,7 +1485,58 @@ def full_proc(a, cap=40):
     return p if len(p) <= cap else p[:cap - 3] + "..."
 
 
+HID_KINDS = {"2": "button", "3": "keyboard", "17": "pointer", "35": "game controller"}
+CANCEL_LOOKBACK = 86400
+
+
+def cancelled_sleeps(pm, since):
+    """[(t, product, kind)] for each time the display turned off and came straight
+    back on with no sleep between, because a HID device reported input at that moment.
+    That is how input cancels a sleep (Apple menu > Sleep or idle): the Mac never
+    sleeps, so it never appears as a wake."""
+    hid = []
+    for a in pm.asserts:
+        if a.atype == "UserIsActive" and a.action in START_ACTIONS and a.t >= since - 5:
+            m = re.search(r"product:(.+?) eventType:(\d+)", a.name)
+            if m and m.group(1) != "(null)":
+                hid.append((a.t, m.group(1), HID_KINDS.get(m.group(2))))
+    slept = [x.t for x in pm.trans if x.state != "AWAKE"]
+    out, d = [], pm.display
+    for (t_off, on1), (t_on, on2) in zip(d, d[1:]):
+        if t_off < since or on1 or not on2 or t_on - t_off > 3:
+            continue
+        i = bisect.bisect_left(slept, t_off)
+        if i < len(slept) and slept[i] <= t_on:
+            continue
+        hit = [h for h in hid if t_off - 1 <= h[0] <= t_on + 1]
+        if hit:
+            out.append((t_off, *hit[0][1:]))
+    return out
+
+
+def render_cancelled(rows):
+    by = collections.defaultdict(list)
+    for t, product, kind in rows:
+        by[(product, kind)].append(t)
+    L = ["Sleep cancelled by input in the last 24h (powerd's log)", ""]
+    w = max(len(p) + (len(k) + 3 if k else 0) for p, k in by)
+    today = lt(NOW).date()
+    for (product, kind), ts in sorted(by.items(), key=lambda kv: -kv[1][-1]):
+        name = f"{product} ({kind})" if kind else product
+        times = [fmt_t(t, day=lt(t).date() != today) for t in ts[-6:]]
+        more = f" and {len(ts) - 6} earlier" if len(ts) > 6 else ""
+        L.append(f"  {name:<{w}}  {', '.join(times)}{more}")
+    L.append("")
+    L += textwrap.wrap("Each time, the display turned off and straight back on without the Mac "
+                       "sleeping, because the device sent input at that moment. If no one "
+                       "touched it, it is sending input on its own (a game controller's stick "
+                       "can drift): unplug it before sleeping.", 94)
+    return L
+
+
 def render_blockers():
+    cancels = cancelled_sleeps(load_pm(), NOW - CANCEL_LOOKBACK)
+    cancel_products = {p for _, p, _ in cancels}
     shown, using = [], []
     for a in load_assertions():
         if a.atype not in BLOCKER_TYPES:
@@ -1523,7 +1574,7 @@ def render_blockers():
         for a in using:
             if a.atype == "UserIsActive":
                 m = re.search(r"product:(.+?) eventType", a.name)
-                if m:
+                if m and m.group(1) not in cancel_products:  # explained below
                     bits.append(f'recent input from "{m.group(1)}"')
             else:
                 bits.append("the display being on")
@@ -1533,6 +1584,8 @@ def render_blockers():
             L += textwrap.wrap("Not shown: " + (", ".join(bits[:-1]) + " and " if bits[1:] else "") +
                                bits[-1] + ". These block sleep "
                                "only while someone is using the Mac.", 94)
+    if cancels:
+        L += [""] + render_cancelled(cancels)
     return "\n".join(L)
 
 
