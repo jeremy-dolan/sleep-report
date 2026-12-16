@@ -53,14 +53,15 @@ def fmt_dur(s):
 
 
 def fmt_hm(s):
-    """Hours and whole minutes, hours unbounded (7h05m, 0h12m, 103h20m), so in a
-    right-aligned column a longer field always means a longer span. Under a
-    minute, seconds alone (4s), so the shortest sleeps stand out."""
+    """For right-aligned columns: whole minutes (5m, 45m), then hours and minutes
+    with hours unbounded (7h05m, 103h20m), so from a minute up a wider field always
+    means a longer span. Under a minute, seconds alone (4s), so the shortest sleeps
+    stand out."""
     s = int(round(max(s, 0)))
     if s < 60:
         return f"{s}s"
     h, m = divmod(int(round(s / 60)), 60)
-    return f"{h}h{m:02d}m"
+    return f"{h}h{m:02d}m" if h else f"{m}m"
 
 
 def lt(ts):

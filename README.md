@@ -83,12 +83,12 @@ CPU time (powerlog covers 100% of this span)
   process                          total
   Firefox                          2h57m
   WindowServer                     1h33m
-  kernel_task                      0h44m
-  AmbientDisplayAgent              0h37m
-  UTM                              0h33m
-  airportd                         0h28m
-  notificationcenterui.agent       0h26m
-  iTerm                            0h17m
+  kernel_task                        44m
+  AmbientDisplayAgent                37m
+  UTM                                33m
+  airportd                           28m
+  notificationcenterui.agent         26m
+  iTerm                              17m
 
 Network (Wi-Fi + wired)
   process                               in       out
@@ -138,11 +138,11 @@ Wakes    21 dark wakes, 3h53m in total
   Power Nap maintenance                         17   1h41m  imageplaygroundd.defaultEventConsumer, acmd.alarm
   scheduled timer                                4   2h12m  intelligenceflow.toolbox.update.fastpass
   ⚠ long dark wakes (> 5 min)
-    01:13   0h05m  kept up by XProtect (0h03m)
+    01:13      5m  kept up by XProtect (3m)
     04:30   1h09m  kept up by mlhost (whole time), mediaanalysisd (1h03m)
-    06:17   1h02m  kept up by corespotlight (1h00m), mediaanalysisd (0h36m)
+    06:17   1h02m  kept up by corespotlight (1h00m), mediaanalysisd (36m)
     07:51   1h11m  kept up by Safari (whole time)
-    09:18   0h08m  kept up by Safari (whole time)
+    09:18      8m  kept up by Safari (whole time)
 
 Background work during dark wakes (from power assertions)
   task                                                           runs   awake
@@ -150,21 +150,21 @@ Background work during dark wakes (from power assertions)
   Safari.SafeBrowsing.BrowsingDatabases.Update                      2   1h18m
   mlhost.telemetry.daily                                            2   1h09m
   corespotlight.knowledge                                           1   1h00m
-  signpost.signpost_reporter_activity                               1   0h17m
-  spotlightknowledged.pipelines.all.reindex.c                      46   0h11m
-  biomesyncd.periodic-sync                                          8   0h08m
-  apsd-waitingformessages-push.apple.com                           63   0h07m
+  signpost.signpost_reporter_activity                               1     17m
+  spotlightknowledged.pipelines.all.reindex.c                      46     11m
+  biomesyncd.periodic-sync                                          8      8m
+  apsd-waitingformessages-push.apple.com                           63      7m
 
 CPU time (powerlog covers 100% of this span)
   process                          total
-  corespotlightd                   0h45m
-  spotlightknowledged              0h43m
-  mediaanalysisd                   0h39m
-  Claude Duet                      0h22m
-  tgondeviceinferenceproviderse    0h19m
-  Firefox                          0h17m
-  kernel_task                      0h15m
-  photolibraryd                    0h07m
+  corespotlightd                     45m
+  spotlightknowledged                43m
+  mediaanalysisd                     39m
+  Claude Duet                        22m
+  tgondeviceinferenceproviderse      19m
+  Firefox                            17m
+  kernel_task                        15m
+  photolibraryd                       7m
 
 Network (Wi-Fi + wired)
   process                               in       out
