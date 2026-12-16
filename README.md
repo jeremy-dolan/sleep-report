@@ -196,43 +196,40 @@ Scheduled wakes
 ## Sleep blockers right now
 
 `--blockers` (or `b` in the menu) shows what is blocking sleep at this moment,
-how long each blocker has been held, and when it lets go. It leaves out
-blockers that exist only because someone is using the Mac, and says so at the
-bottom.
+how long each blocker has been held, and when it lets go. Blockers that exist
+only because someone is using the Mac are listed apart, as not counted.
 
-It also lists any sleep in the last 24 hours that input cancelled: the display
-turned off and straight back on, and the Mac never slept, because a keyboard,
-mouse or game controller sent input at that moment. A cancelled sleep is not a
-wake, so it shows up nowhere else, and nothing is holding an assertion
-afterwards. A game controller with a drifting stick can do this on its own.
+Warnings come first. One is an input device keeping the Mac awake: a game
+controller sending input right now, or any device whose input cancelled a sleep
+in the last 24 hours. A cancelled sleep is not a wake, so it shows up nowhere
+else: the display turns off, the device sends input at that moment, the display
+comes straight back on, and the Mac never sleeps. A game controller can do this
+untouched, because macOS counts every tiny change in its stick readings as
+input.
 
 ```
 % sleep-report --blockers
-Sleep blockers right now (pmset -g assertions)
+⚠  PRO CONTROLLER (GAME CONTROLLER) IS KEEPING THE MAC AWAKE
+   It is sending input right now, which macOS counts as someone using the Mac, so the Mac
+   won't sleep on its own. It also cancelled sleep at 00:28 and 00:29 by sending input just as
+   the display turned off: the display came straight back on and the Mac never slept. A game
+   controller can send input untouched (its sticks never read perfectly still): unplug it
+   before sleeping.
 
+⚠  CAFFEINATE CAN KEEP THE MAC AWAKE WITH THE LID CLOSED
+   It blocks all sleep, which closing the lid does not override.
+
+Blockers     3 others right now · closing the lid overrides those that block idle sleep
   process     kind                 held  releases
   caffeinate  blocks ALL sleep       0s  in 20s
       caffeinate command-line tool
   coreaudiod  blocks idle sleep   6h00m  —
       audio → U3224KB/A (for firefox)
-  caffeinate  blocks idle sleep     59s  in 4m01s
-      caffeinate command-line tool
   sharingd    blocks idle sleep     16s  —
       Handoff
 
-⚠ caffeinate can keep the Mac awake even with the lid closed.
-  Closing the lid overrides the others.
-
-Not shown: recent input from "Matias Wired Keyboard" and the display being on. These block
-sleep only while someone is using the Mac.
-
-Sleep cancelled by input in the last 24h (powerd's log)
-
-  Pro Controller (game controller)  00:28, 00:29
-
-Each time, the display turned off and straight back on without the Mac sleeping, because the
-device sent input at that moment. If no one touched it, it is sending input on its own (a game
-controller's stick can drift): unplug it before sleeping.
+Not counted  recent input from "Matias Wired Keyboard" and the display being on: these block
+             sleep only while someone is using the Mac
 ```
 
 ## Settings

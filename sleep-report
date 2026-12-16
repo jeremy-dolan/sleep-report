@@ -1485,6 +1485,7 @@ def full_proc(a, cap=40):
     return p if len(p) <= cap else p[:cap - 3] + "..."
 
 
+HID_RE = re.compile(r"product:(.+?) eventType:(\d+)")
 HID_KINDS = {"2": "button", "3": "keyboard", "17": "pointer", "35": "game controller"}
 CANCEL_LOOKBACK = 86400
 
@@ -1497,7 +1498,7 @@ def cancelled_sleeps(pm, since):
     hid = []
     for a in pm.asserts:
         if a.atype == "UserIsActive" and a.action in START_ACTIONS and a.t >= since - 5:
-            m = re.search(r"product:(.+?) eventType:(\d+)", a.name)
+            m = HID_RE.search(a.name)
             if m and m.group(1) != "(null)":
                 hid.append((a.t, m.group(1), HID_KINDS.get(m.group(2))))
     slept = [x.t for x in pm.trans if x.state != "AWAKE"]
@@ -1514,42 +1515,86 @@ def cancelled_sleeps(pm, since):
     return out
 
 
-def render_cancelled(rows):
-    by = collections.defaultdict(list)
-    for t, product, kind in rows:
-        by[(product, kind)].append(t)
-    L = ["Sleep cancelled by input in the last 24h (powerd's log)", ""]
-    w = max(len(p) + (len(k) + 3 if k else 0) for p, k in by)
-    today = lt(NOW).date()
-    for (product, kind), ts in sorted(by.items(), key=lambda kv: -kv[1][-1]):
-        name = f"{product} ({kind})" if kind else product
-        times = [fmt_t(t, day=lt(t).date() != today) for t in ts[-6:]]
-        more = f" and {len(ts) - 6} earlier" if len(ts) > 6 else ""
-        L.append(f"  {name:<{w}}  {', '.join(times)}{more}")
-    L.append("")
-    L += textwrap.wrap("Each time, the display turned off and straight back on without the Mac "
-                       "sleeping, because the device sent input at that moment. If no one "
-                       "touched it, it is sending input on its own (a game controller's stick "
-                       "can drift): unplug it before sleeping.", 94)
-    return L
+def finding(head, body):
+    return ([f"⚠  {head.upper()}"] +
+            textwrap.wrap(body, 94, initial_indent="   ", subsequent_indent="   ") + [""])
+
+
+def device_finding(product, kind, live, times):
+    """A warning about one input device that keeps the Mac awake: live, it is sending
+    input now; times, when it cancelled sleep in the last day."""
+    body = []
+    if live:
+        body.append("It is sending input right now, which macOS counts as someone using "
+                    "the Mac, so the Mac won't sleep on its own.")
+    if times:
+        when, last_day = [], lt(NOW).date()
+        for t in times[-6:]:  # the day only where it changes, and never for today
+            when.append(fmt_t(t, day=lt(t).date() != last_day))
+            last_day = lt(t).date()
+        when = ", ".join(when[:-1]) + " and " + when[-1] if when[1:] else when[0]
+        if len(times) > 6:
+            when += f" (and {len(times) - 6} earlier)"
+        if live:
+            body.append(f"It also cancelled sleep at {when} by sending input just as the "
+                        "display turned off: the display came straight back on and the Mac "
+                        "never slept.")
+        else:
+            body.append(f"At {when}, it sent input just as the display turned off, so the "
+                        "display came straight back on and the Mac never slept.")
+    if kind == "game controller":
+        body.append("A game controller can send input untouched (its sticks never read "
+                    "perfectly still): unplug it before sleeping.")
+    else:
+        body.append("If no one touched it, it is sending input on its own: unplug it "
+                    "before sleeping.")
+    name = f"{product} ({kind})" if kind else product
+    head = f"{name} is keeping the Mac awake" if live else \
+           f"{name} cancelled sleep {len(times)}× in the last 24h"
+    return finding(head, " ".join(body))
 
 
 def render_blockers():
-    cancels = cancelled_sleeps(load_pm(), NOW - CANCEL_LOOKBACK)
-    cancel_products = {p for _, p, _ in cancels}
-    shown, using = [], []
+    cancels = collections.defaultdict(list)
+    for t, product, kind in cancelled_sleeps(load_pm(), NOW - CANCEL_LOOKBACK):
+        cancels[(product, kind)].append(t)
+    shown, using, live = [], [], set()
     for a in load_assertions():
         if a.atype not in BLOCKER_TYPES:
             continue
         # present whenever someone is at the keyboard: not what blocks an unattended Mac
         if a.atype == "UserIsActive" or (a.proc == "powerd" and "display is on" in a.name):
-            using.append(a)
+            m = HID_RE.search(a.name)
+            kind = m and HID_KINDS.get(m.group(2))
+            # a game controller's input in the last few seconds: likely on its own
+            if kind == "game controller" and a.held <= 5:
+                live.add((m.group(1), kind))
+            else:
+                using.append(a)
         else:
             shown.append(a)
-    L = ["Sleep blockers right now (pmset -g assertions)", ""]
-    if not shown:
-        L.append("Nothing is blocking sleep.")
+
+    L = []
+    devices = sorted(live | set(cancels), key=lambda d: (d not in live, -max(cancels[d], default=0)))
+    for product, kind in devices:
+        L += device_finding(product, kind, (product, kind) in live, cancels[(product, kind)])
+    hard = sorted({a.proc for a in shown if a.atype == "PreventSystemSleep"})
+    if hard:
+        L += finding(f"{', '.join(hard)} can keep the Mac awake with the lid closed",
+                     ("They block" if len(hard) > 1 else "It blocks") +
+                     " all sleep, which closing the lid does not override.")
+
+    n, W = len(shown), 13  # W: label column
+    if not n:
+        L.append(f"{'Blockers':<{W}}{'no others' if live else 'none'} right now")
     else:
+        lid = ""
+        if not hard:
+            lid = " · closing the lid overrides " + ("these" if n > 1 else "this")
+        elif any(a.atype != "PreventSystemSleep" for a in shown):
+            lid = " · closing the lid overrides those that block idle sleep"
+        other = ("others " if n > 1 else "other ") if live else ""
+        L.append(f"{'Blockers':<{W}}{n} {other}right now{lid}")
         shown.sort(key=lambda a: (BLOCKER_TYPES[a.atype] != "blocks ALL sleep", -a.held))
         procs = [full_proc(a) for a in shown]
         w = max(len("process"), *map(len, procs))
@@ -1561,31 +1606,22 @@ def render_blockers():
             rel = f"in {fmt_dur(a.timeout)}" if a.timeout else "—"
             L.append(f"  {proc:<{w}}  {BLOCKER_TYPES[a.atype]:<17}  {fmt_hm(a.held):>6}  {rel}")
             L += textwrap.wrap(what, 94, initial_indent="      ", subsequent_indent="      ")
-        L.append("")
-        hard = sorted({a.proc for a in shown if a.atype == "PreventSystemSleep"})
-        if hard:
-            L.append(f"⚠ {', '.join(hard)} can keep the Mac awake even with the lid closed.")
-            if len(hard) < len(shown):
-                L.append("  Closing the lid overrides the others.")
+
+    bits = []
+    for a in using:
+        if a.atype == "UserIsActive":
+            m = HID_RE.search(a.name)
+            if m and m.group(1) != "(null)":
+                bits.append(f'recent input from "{m.group(1)}"')
         else:
-            L.append("Closing the lid overrides all of these.")
-    if using:
-        bits = []
-        for a in using:
-            if a.atype == "UserIsActive":
-                m = re.search(r"product:(.+?) eventType", a.name)
-                if m and m.group(1) not in cancel_products:  # explained below
-                    bits.append(f'recent input from "{m.group(1)}"')
-            else:
-                bits.append("the display being on")
-        bits = list(dict.fromkeys(bits))
-        if bits:
-            L.append("")
-            L += textwrap.wrap("Not shown: " + (", ".join(bits[:-1]) + " and " if bits[1:] else "") +
-                               bits[-1] + ". These block sleep "
-                               "only while someone is using the Mac.", 94)
-    if cancels:
-        L += [""] + render_cancelled(cancels)
+            bits.append("the display being on")
+    bits = list(dict.fromkeys(bits))
+    if bits:
+        text = ((", ".join(bits[:-1]) + " and " if bits[1:] else "") + bits[-1] +
+                (": these block" if bits[1:] else ": this blocks") +
+                " sleep only while someone is using the Mac")
+        wrapped = textwrap.wrap(text, 94 - W)
+        L += ["", f"{'Not counted':<{W}}{wrapped[0]}"] + [" " * W + s for s in wrapped[1:]]
     return "\n".join(L)
 
 
@@ -2117,6 +2153,9 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
                          report on an older session.
   pmset -g assertions    what is blocking sleep right now (--blockers), with how
                          long each blocker has been held and when it releases.
+                         --blockers also reads powerd's ASL store for sleeps that
+                         input cancelled in the last 24h (display off and straight
+                         back on, with a device's input at that moment).
 
 Not visible: where network traffic went (hosts), redacted <private> log fields,
 the Bluetooth-wake setting (shown instead as Bluetooth-caused wakes), anything
