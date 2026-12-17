@@ -459,7 +459,7 @@ class Seg:
     start: float
     end: float
     # ASLEEP / DARK / OFF (shut down) / AWAKE_OPEN / AWAKE_CLOSED / AWAKE_DESK /
-    # AWAKE_UNK
+    # AWAKE_UNK / AWAKE_IDLE (lid open or unknown, display off, nobody using it)
     state: str
     kind: str
     reason: str
@@ -491,6 +491,9 @@ class Series:
         i = bisect.bisect_right(self.t, a)
         j = bisect.bisect_left(self.t, b)
         return list(zip(self.t[i:j], self.v[i:j]))
+
+
+IDLE_MIN = 600  # seconds: display off this long while awake counts as not in use
 
 
 def off_spans(pm):
@@ -550,6 +553,21 @@ def restart_note(down, up):
     return f"{names[-1]} installed" if names else ""
 
 
+def display_off(display, a, b):
+    """Stretches of [a, b] with the display off, at least IDLE_MIN long. Unknown
+    (no display event yet) counts as on."""
+    cuts = [(a, display.at(a))] + display.changes(a, b)
+    out = []
+    for k, (t, on) in enumerate(cuts):
+        e = cuts[k + 1][0] if k + 1 < len(cuts) else b
+        if on is False:
+            if out and out[-1][1] == t:
+                out[-1] = (out[-1][0], e)
+            else:
+                out.append((t, e))
+    return [(x, y) for x, y in out if y - x >= IDLE_MIN]
+
+
 def build_segments(pm, lid_rows):
     lid_pts = list(pm.lid) + [(t, v) for t, k, v in lid_rows if k == "lid"]
     lid = Series(lid_pts)
@@ -561,6 +579,7 @@ def build_segments(pm, lid_rows):
             last = v
     lid = Series(dedup)
     desk = Series([(t, v) for t, k, v in lid_rows if k == "desk"])
+    display = Series(pm.display)
 
     # a restart: off from the last event before it, then awake from the start
     tr = sorted(pm.trans + [Trans(a, "OFF", "off", "") for a, _ in off_spans(pm)]
@@ -586,10 +605,21 @@ def build_segments(pm, lid_rows):
                 st = "AWAKE_DESK" if desk.at(ct) else "AWAKE_CLOSED"
             else:
                 st = "AWAKE_OPEN"
-            if k == 0:
-                segs.append(Seg(ct, cend, st, x.kind, x.reason, x.depth))
-            else:
-                segs.append(Seg(ct, cend, st, "lid", "lid closed" if closed else "lid opened"))
+            kind, reason, depth = (x.kind, x.reason, x.depth) if k == 0 else (
+                "lid", "lid closed" if closed else "lid opened", "")
+            if st == "AWAKE_CLOSED":
+                segs.append(Seg(ct, cend, st, kind, reason, depth))
+                continue
+            # then by display: off for a while means nobody is using it
+            t = ct
+            for d0, d1 in display_off(display, ct, cend):
+                if d0 > t:
+                    segs.append(Seg(t, d0, st, kind, reason, depth))
+                    kind, reason, depth = "display", "display off", ""
+                segs.append(Seg(d0, d1, "AWAKE_IDLE", kind, reason, depth))
+                kind, reason, depth, t = "display", "display on", "", d1
+            if cend > t:
+                segs.append(Seg(t, cend, st, kind, reason, depth))
     return segs, lid
 
 
@@ -984,12 +1014,12 @@ class Model:
         def close(ended):
             if (first_sleep is None or
                     first_sleep.start - cur.start > 0.9 * (cur.end - cur.start)):
-                if cur.began == "lid closed":
-                    cur.began = "lid closed — did not sleep"
-            elif cur.began == "lid closed":
+                if cur.began in ("lid closed", "display off"):
+                    cur.began += " — did not sleep"
+            elif cur.began in ("lid closed", "display off"):
                 gap = first_sleep.start - cur.start
                 cur.began = (sleep_cause(first_sleep.reason) if gap < 120 else
-                             f"lid closed — stayed awake {fmt_dur(gap)} before sleeping")
+                             f"{cur.began} — stayed awake {fmt_dur(gap)} before sleeping")
             cur.ended = ended
             out.append(cur)
 
@@ -1011,6 +1041,8 @@ class Model:
                     began = sleep_cause(s.reason)
                 elif s.state == "AWAKE_CLOSED":
                     began = "lid closed"
+                elif s.state == "AWAKE_IDLE":
+                    began = "display off"
                 elif s.kind == "start":
                     note = restart_note(*next(r for r in self.restarts if r[1] == s.start))
                     began = "started up" + (f" · {note}" if note else "")
@@ -1033,9 +1065,23 @@ class Model:
         note = restart_note(seg.start, seg.end)
         return f"{how}; started up {fmt_t(seg.end)}" + (f" · {note}" if note else "")
 
+    def input_at(self, t):
+        """The input device whose activity is logged at t (within 2s), or None."""
+        for x in self.pm.asserts[bisect.bisect_left(self.assert_t, t - 2):
+                                 bisect.bisect_right(self.assert_t, t + 2)]:
+            if x.atype == "UserIsActive" and x.action in START_ACTIONS:
+                m = HID_RE.search(x.name)
+                if m and m.group(1) != "(null)":
+                    kind = HID_KINDS.get(m.group(2))
+                    return f"{m.group(1)} ({kind})" if kind else m.group(1)
+        return None
+
     def end_label(self, seg):
         """What ended a session (seg is the first stretch of use), as a cause in
         plain words, like the Began line's."""
+        if seg.kind == "display":  # display came back on, likely from input
+            dev = self.input_at(seg.start)
+            return f"display turned on by {dev}" if dev else "display turned on"
         r = seg.reason if seg.kind in ("wake", "fullwake") else ""
         if seg.kind == "lid" or re.search(r"\blid\b", r) or any(
                 not closed for _, closed in self.lid.changes(seg.start - 5, seg.start + 5)):
@@ -1143,6 +1189,10 @@ class Stats:
         return self.secs.get("AWAKE_CLOSED", 0)
 
     @property
+    def idle_awake(self):
+        return self.secs.get("AWAKE_IDLE", 0)
+
+    @property
     def off(self):
         return self.secs.get("OFF", 0)
 
@@ -1156,7 +1206,7 @@ class Stats:
 
     @property
     def never_slept(self):
-        return self.closed_awake > 0 and self.asleep < 60 and self.user == 0
+        return self.closed_awake + self.idle_awake > 0 and self.asleep < 60 and self.user == 0
 
     @property
     def dark(self):
@@ -1202,7 +1252,7 @@ def compute(model, span):
     # name the input device when one woke it, e.g. a display's presence sensor
     brief = []
     for s in segs:
-        if (s.awake and not s.user and s.state != "AWAKE_CLOSED"
+        if (s.awake and not s.user and s.state not in ("AWAKE_CLOSED", "AWAKE_IDLE")
                 and s.kind in ("wake", "fullwake") and model.back_to_sleep(s.start)):
             i = bisect.bisect_left(ui_t, s.start - 2)
             hit = ui[i][1] if i < len(ui) and ui[i][0] <= s.start + 2 else None
@@ -1324,9 +1374,13 @@ def session_note(st):
     if st.off_asleep:
         notes.append("⚠ turned off while asleep")
     if st.never_slept:
-        notes.append("⚠ lid closed, never slept")
-    elif st.closed_awake > 600:
-        notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
+        notes.append("⚠ lid closed, never slept" if st.closed_awake >= st.idle_awake
+                     else "⚠ display off, never slept")
+    else:
+        if st.closed_awake > 600:
+            notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
+        if st.idle_awake >= IDLE_MIN:
+            notes.append(f"⚠ awake {fmt_dur(st.idle_awake)} display off")
     if st.high_drain:
         notes.append(f"⚠ battery drain {fmt_rate(st.drain)}")
     if st.stuck:
@@ -1615,8 +1669,13 @@ def cancelled_sleeps(pm, since):
     return out
 
 
+DUR_RE = re.compile(r"\d+(d|h|m|s)(\d+(h|m|s))?")
+
+
 def finding(head, body):
-    return ([f"⚠  {head.upper()}"] +
+    """A warning: head in capitals, but durations (1h27m) as fmt_dur writes them."""
+    head = " ".join(w if DUR_RE.fullmatch(w) else w.upper() for w in head.split(" "))
+    return ([f"⚠  {head}"] +
             textwrap.wrap(body, 94, initial_indent="   ", subsequent_indent="   ") + [""])
 
 
@@ -1727,6 +1786,41 @@ def render_blockers():
 
 # ------------------------------------------------------------------- report
 
+IDLE_BLOCKERS = {"PreventUserIdleSystemSleep", "NoIdleSleepAssertion", "PreventSystemSleep"} | BG_TYPES
+
+
+def idle_holders(model, spans):
+    """[(process, what, seconds)]: power assertions that block idle sleep, by how
+    long each was held during the given spans, longest first. One created but never
+    released counts only if it is still held now: the log can miss a release, and a
+    restart drops them all without one."""
+    if not spans:
+        return []
+    boot = max((u for _, u in model.restarts), default=0)
+    live = {(a.pid, a.atype, a.name) for a in load_assertions()} if spans[-1][1] > boot else set()
+    opened, held = {}, collections.defaultdict(list)
+
+    def add(x, t0, t1):
+        for a, b in spans:
+            o0, o1 = max(t0, a), min(t1, b)
+            if o1 > o0:
+                held[x.proc, norm_name(x)].append((o0, o1))
+
+    for x in model.pm.asserts:
+        if x.atype not in IDLE_BLOCKERS or x.proc == "powerd":
+            continue
+        k = (x.pid, x.atype, x.name)
+        if x.action in START_ACTIONS:
+            opened.setdefault(k, x)
+        elif x.action in END_ACTIONS:
+            opened.pop(k, None)
+            add(x, x.t - x.held, x.t)
+    for k, x in opened.items():
+        if x.t >= boot and k in live:
+            add(x, x.t, NOW)
+    return sorted(((p, w, union_secs(v)) for (p, w), v in held.items()), key=lambda r: -r[2])
+
+
 def batt_at(model, t):
     """The last battery reading at or before t: (t, source, percent), or None."""
     i = bisect.bisect_right(model.batt_t, t) - 1
@@ -1769,7 +1863,27 @@ def render_full(model, st, verbose=False):
             body += " A kernel panic report was written when it started up: it crashed."
         L += finding("turned off while asleep", body)
 
-    if st.closed_awake > 600 or st.never_slept:
+    if st.idle_awake >= IDLE_MIN:
+        segs = [s for s in model.segs_in(sp.start, sp.end) if s.state == "AWAKE_IDLE"]
+        rows = [r for r in idle_holders(model, [(s.start, s.end) for s in segs])
+                if r[2] >= 60][:6]
+        head = ("display off but never slept" if st.never_slept and st.idle_awake > st.closed_awake
+                else f"awake {fmt_dur(st.idle_awake)} with the display off")
+        body = ("The display was off, so nobody was using the Mac, but it stayed awake. " +
+                ("Blocking idle sleep:" if rows else
+                 "No power assertion in the log covers that time: check the sleep timer "
+                 "(--settings)."))
+        L += finding(head, body)[:-1]
+        w = min(max((len(p) for p, _, _ in rows), default=0), 24)
+        for proc, what, secs in rows:
+            L.append(f"     {proc[:w]:<{w}}  {what[:80 - w]:<{80 - w}}{fmt_hm(secs):>7}")
+        if any(p == "coreaudiod" for p, _, _ in rows):
+            L += textwrap.wrap("coreaudiod holds these while an app keeps audio output running, "
+                               "even when nothing audible plays (e.g. a web page with audio).",
+                               94, initial_indent="   ", subsequent_indent="   ")
+        L.append("")
+
+    if st.closed_awake > 600 or (st.never_slept and st.closed_awake >= st.idle_awake):
         head = ("LID CLOSED BUT NEVER SLEPT" if st.never_slept
                 else f"AWAKE {fmt_dur(st.closed_awake)} WITH THE LID CLOSED")
         L.append(f"⚠  {head}")
@@ -1804,6 +1918,8 @@ def render_full(model, st, verbose=False):
         parts.append(f"off {fmt_dur(st.off)} ({pct(st.off, d)})")
     if st.closed_awake:
         parts.append(f"awake, lid closed {fmt_dur(st.closed_awake)} ({pct(st.closed_awake, d)})")
+    if st.idle_awake:
+        parts.append(f"awake, display off {fmt_dur(st.idle_awake)} ({pct(st.idle_awake, d)})")
     user = st.user
     if user:
         parts.append(f"awake {fmt_dur(user)} ({pct(user, d)})")
@@ -1998,8 +2114,8 @@ def timeline(model, a, b, step):
     """(ruler, [(label, strip), ...]) for [a, b] widened to whole hours: one row
     per state, one character per `step`, each character two half-step slots.
     Each slot is drawn in exactly one row, so the rows read like a sleep-depth
-    chart. The "full wake" row (fully awake with the lid closed, nobody using
-    it) is left out when empty. Time the Mac was off is blank.
+    chart. The "full wake" row (fully awake with the lid closed or the display
+    off, nobody using it) is left out when empty. Time the Mac was off is blank.
 
     A slot counts as a wake only if the Mac was up for over a minute of it
     (every night has dozens of 2-second timer wakes; showing them makes a
@@ -2020,11 +2136,11 @@ def timeline(model, a, b, step):
         if not ss:
             return None
         user = sum(s.dur for s in ss if s.user)
-        closed = sum(s.dur for s in ss if s.state == "AWAKE_CLOSED")
+        closed = sum(s.dur for s in ss if s.state in ("AWAKE_CLOSED", "AWAKE_IDLE"))
         # awake but not in use (e.g. woken by a display's presence sensor) draws
         # like a dark wake: the Mac was up, nobody was using it
         dark = sum(s.dur for s in ss if s.state == "DARK" or (
-            s.awake and not s.user and s.state != "AWAKE_CLOSED"))
+            s.awake and not s.user and s.state not in ("AWAKE_CLOSED", "AWAKE_IDLE")))
         asleep = sum(s.dur for s in ss if s.state == "ASLEEP")
         for k, v in enumerate((user, closed, dark)):
             if v > 60:
@@ -2119,7 +2235,7 @@ def render_summary(model, stats):
                 b += "+AC"
             if st.drain:
                 b += " " + fmt_rate(st.drain)
-        awake = st.dark + st.closed_awake
+        awake = st.dark + st.closed_awake + st.idle_awake
         L.append(f"{lt(sp.start).strftime('%a %m/%d'):<17}{span:<14}{fmt_hm(st.dur):>7}"
                  f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}{fmt_hm(awake):>8}  "
                  f"{b:<22}{session_note(st)}")

@@ -196,8 +196,28 @@ Scheduled wakes
 
 ## What the list and reports flag
 
-Besides dark wakes and background tasks, this gets a ⚠ in the session list
+Besides dark wakes and background tasks, these get a ⚠ in the session list
 and a warning at the top of the report:
+
+- **Awake with the display off.** The display turned off and nobody used the
+  Mac, but it didn't sleep (with the lid open, or closed at a desk). Ten
+  minutes or more of this counts as not in use, so it starts a session of its
+  own, and the report lists the power assertions that blocked idle sleep
+  meanwhile:
+
+  ```
+  Session  Tue 12/15 17:36:19 → Tue 12/15 21:36:51  (4h01m)
+  Began    display off — did not sleep
+  Ended    display turned on by Matias Wired Keyboard (keyboard)
+
+  ⚠  DISPLAY OFF BUT NEVER SLEPT
+     The display was off, so nobody was using the Mac, but it stayed awake. Blocking idle sleep:
+       coreaudiod             audio stream                                                 4h01m
+       coreaudiod             audio → U3224KB/A                                            4h01m
+       AddressBookSourceSync  Address Book Source Sync                                        2m
+     coreaudiod holds these while an app keeps audio output running, even when nothing audible
+     plays (e.g. a web page with audio).
+  ```
 
 - **Turned off while asleep.** The log stops with the Mac asleep and resumes
   at a restart: the battery ran out (the report gives the last reading), it
