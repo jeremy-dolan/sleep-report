@@ -219,6 +219,16 @@ and a warning at the top of the report:
      plays (e.g. a web page with audio).
   ```
 
+- **Woke within a minute of sleeping.** A sleep that ended in a full wake
+  within 60 seconds, from anything but the lid or the power button, with the
+  input device when the log names it. Input that stopped sleep more than once
+  (woke it like this, or cancelled a sleep as the display turned off) is
+  listed under the sessions:
+
+  ```
+   ⚠ Pro Controller (game controller) cancelled sleep 2×, last 12/16 00:29
+  ```
+
 - **Turned off while asleep.** The log stops with the Mac asleep and resumes
   at a restart: the battery ran out (the report gives the last reading), it
   lost power, or it crashed.

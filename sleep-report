@@ -664,6 +664,8 @@ def wake_cause(reason):
         return "network"
     if re.search(r"HID|multi-touch|keyboard|trackpad", r, re.I):
         return "keyboard/trackpad"
+    if re.search(r"\bUSB\d*_wake", r):
+        return "USB device"
     m = re.search(r"(ATC\d)\S*\s+pci([0-9a-f]{4}),([0-9a-f]{4})", r)
     if m:
         v = PCI_VENDORS.get(m.group(2), "PCI")
@@ -816,6 +818,7 @@ def powerlog_dbs():
 LID_KEEP_DAYS = 14  # powerd's ASL store reaches back ~14 days
 HIGH_DRAIN = 1.0  # %/hour; a sleeping Apple-silicon laptop normally loses well under this
 TASK_WARN = 1200  # seconds: warn about any background task that held dark wakes up this long
+IMMEDIATE = 60  # seconds: a sleep that ends in a full wake this soon is flagged
 
 
 def prune_cache():
@@ -965,6 +968,8 @@ class Model:
         self.assert_t = [a.t for a in pm.asserts]
         self.req_t = [r[0] for r in pm.requests]
         self.batt_t = [x[0] for x in pm.battery]
+        self.immediate = self.immediate_wakes()
+        self.cancelled = cancelled_sleeps(pm, 0)
 
     def segs_in(self, a, b):
         i = max(bisect.bisect_right(self.seg_starts, a) - 1, 0)
@@ -1065,6 +1070,21 @@ class Model:
         note = restart_note(seg.start, seg.end)
         return f"{how}; started up {fmt_t(seg.end)}" + (f" · {note}" if note else "")
 
+    def immediate_wakes(self):
+        """[(sleep time, seconds asleep, cause)]: the Mac went to sleep from being
+        awake and was fully awake again within IMMEDIATE seconds, woken by something
+        other than the lid or the power button (both deliberate)."""
+        out = []
+        for i, s in enumerate(self.segs):
+            if s.kind != "sleep" or i == 0 or not self.segs[i - 1].awake:
+                continue
+            w = next((x for x in self.segs[i + 1:] if x.state not in ("ASLEEP", "DARK")), None)
+            if (w is None or w.kind not in ("wake", "fullwake") or w.start - s.start > IMMEDIATE
+                    or re.search(r"\blid\b|pwrbtn|power ?button", w.reason, re.I)):
+                continue
+            out.append((s.start, w.start - s.start, self.input_at(w.start) or wake_cause(w.reason)))
+        return out
+
     def input_at(self, t):
         """The input device whose activity is logged at t (within 2s), or None."""
         for x in self.pm.asserts[bisect.bisect_left(self.assert_t, t - 2):
@@ -1121,6 +1141,8 @@ class Stats:
     batt_samples: list  # (t, src, pct): last reading before the span, then all inside it
     brief: list  # (Seg, cause): full wakes that went back to sleep without being used
     holds: dict  # name -> Hold: background tasks' time holding up this span's dark wakes
+    immediate: list = field(default_factory=list)  # (t, secs, cause): see immediate_wakes()
+    cancelled: list = field(default_factory=list)  # (t, product, kind): cancelled_sleeps()
     restarts: list = field(default_factory=list)  # (down or None, up) with up in the span
     off_asleep: bool = False  # the span ends with the Mac turned off while asleep
 
@@ -1273,13 +1295,15 @@ def compute(model, span):
     for s, _, _ in dws:
         if s.dur > 300:
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
+    immediate = [x for x in model.immediate if a <= x[0] < b]
+    cancelled = [x for x in model.cancelled if a <= x[0] < b]
     restarts = [(d, u) for d, u in model.restarts if a < u <= b or (d is not None and a < d <= b)]
     after = model.segs_in(b, b + 1)
     off_asleep = (bool(after) and after[0].state == "OFF" and bool(segs)
                   and segs[-1].state in ("ASLEEP", "DARK"))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
-                 samples, brief, holds, restarts, off_asleep)
+                 samples, brief, holds, immediate, cancelled, restarts, off_asleep)
 
 
 @dataclass
@@ -1381,6 +1405,11 @@ def session_note(st):
             notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
         if st.idle_awake >= IDLE_MIN:
             notes.append(f"⚠ awake {fmt_dur(st.idle_awake)} display off")
+    if len(st.immediate) == 1:
+        _, secs, cause = st.immediate[0]
+        notes.append(f"⚠ woke after {fmt_dur(secs)}: {cause}")
+    elif st.immediate:
+        notes.append(f"⚠ {len(st.immediate)} wakes within a minute of sleeping")
     if st.high_drain:
         notes.append(f"⚠ battery drain {fmt_rate(st.drain)}")
     if st.stuck:
@@ -1934,7 +1963,7 @@ def render_full(model, st, verbose=False):
 
     # wakes
     if not st.darkwakes:
-        L.append(f"{'Wakes':<9}" + ("no dark wakes" if st.brief else "none") +
+        L.append(f"{'Wakes':<9}" + ("no dark wakes" if st.brief or st.immediate else "none") +
                  (" (never slept)" if st.asleep == 0 else ""))
     else:
         L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wake{'s' if len(st.darkwakes) > 1 else ''}, "
@@ -1971,6 +2000,14 @@ def render_full(model, st, verbose=False):
                  f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
         for cause, n in collections.Counter(c for _, c in st.brief).most_common():
             L.append(f"    {n:>3}×  {cause}")
+    if st.immediate:
+        L.append("  ⚠ woke within a minute of sleeping")
+        for t, secs, cause in st.immediate:
+            L.append(f"    {fmt_t(t, day=False)}  {fmt_hm(secs):>6}  {cause}")
+    if st.cancelled:
+        L.append("  ⚠ input cancelled sleep (display off, then straight back on, no sleep)")
+        for t, product, kind in st.cancelled:
+            L.append(f"    {fmt_t(t, day=False)}  {product}" + (f" ({kind})" if kind else ""))
     # Apple Silicon sleeps in Deep Idle; flag anything deeper (standby, hibernate)
     deeper = {k: n for k, n in st.depths.items() if k != "Deep Idle"}
     if deeper:
@@ -2306,6 +2343,20 @@ def render_list(model, sessions, short=False):
     return "\n".join(L + [x for _, x in lines]), rows, len(stats) - len(shown)
 
 
+def input_warnings(model):
+    """Lines for input devices that stopped sleep more than once in the log: woke
+    the Mac within a minute of sleeping, or cancelled a sleep as the display went
+    off. One-offs are left out: they're usually someone touching the mouse."""
+    seen = collections.defaultdict(list)
+    for t, _, cause in model.immediate:
+        seen[cause, "woke the Mac within a minute of sleeping"].append(t)
+    for t, product, kind in model.cancelled:
+        seen[f"{product} ({kind})" if kind else product, "cancelled sleep"].append(t)
+    return [f" ⚠ {dev} {what} {len(ts)}×, last {lt(max(ts)).strftime('%m/%d %H:%M')}"
+            for (dev, what), ts in sorted(seen.items(), key=lambda kv: -max(kv[1]))
+            if len(ts) > 1]
+
+
 # -------------------------------------------------------------------- input
 
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -2499,6 +2550,8 @@ def start_screen(model, sessions, verbose, short=False):
             # a footnote row for the short sleeps the list leaves out
             if hidden:
                 print(f"    + {hidden} sleep{'s' if hidden > 1 else ''} under 1h, not shown (a)")
+            for line in input_warnings(model):
+                print(line)
             print()
             print(MENU_REPORT)
             print(MENU_OTHER + (" · a show short sleeps" if hidden else ""))
@@ -2664,6 +2717,8 @@ def main():
         print(listing)
         if hidden:
             print(f"  ({hidden} under 1h not listed: --list --all)")
+        for line in input_warnings(model):
+            print(line)
         return
 
     picks = [1]
