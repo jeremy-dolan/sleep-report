@@ -24,12 +24,13 @@ With no options, `sleep-report` lists recent sleep sessions to pick from:
 
 ```
 % sleep-report
-Sleep sessions >1h since Sun 03/08 00:00:
+Sleep sessions >1h since Wed 03/11 00:00:
  #  start        end          length  asleep  wakes  note
  8  03/11 01:42  03/11 10:04   8h21m     99%     28  ⚠ battery drain 3.1%/h
  7  03/12 00:19  03/12 11:26  11h06m     99%     42
  6  03/12 19:43  03/12 23:01   3h18m      4%     36  ⚠ 4 long dark wakes
- 5  03/13 02:33  03/13 09:10   6h38m      0%      0  ⚠ lid closed, never slept, display cycled 2,328×
+ 5  03/13 02:33  03/13 09:10   6h38m      0%      0  ⚠ lid closed, never slept
+    03/13 10:21  ↻ started up · macOS 26.3.1 installed
  4  03/13 10:36  03/13 14:45   4h09m     99%     12
  3  03/13 19:39  03/13 22:39   3h00m     71%     13  ⚠ awake 47m lid closed
  2  03/14 00:41  03/14 08:50   8h08m    100%     25
@@ -192,6 +193,22 @@ Scheduled wakes
 ```
 
 </details>
+
+## What the list and reports flag
+
+Besides dark wakes and background tasks, this gets a ⚠ in the session list
+and a warning at the top of the report:
+
+- **Turned off while asleep.** The log stops with the Mac asleep and resumes
+  at a restart: the battery ran out (the report gives the last reading), it
+  lost power, or it crashed.
+
+Restarts are listed among the sessions, with the macOS update installed or the
+kernel panic behind them when the install history or a panic report says so:
+
+```
+    12/16 09:36  ↻ started up · macOS 27.3 installed
+```
 
 ## Sleep blockers right now
 

@@ -19,6 +19,7 @@ import datetime as dt
 import gzip
 import json
 import os
+import plistlib
 import re
 import shutil
 import sqlite3
@@ -136,6 +137,9 @@ class PM:
     display: list = field(default_factory=list)  # (t, on)
     battery: list = field(default_factory=list)  # (t, src, pct)
     lid: list = field(default_factory=list)  # (t, closed) inferred from pmset
+    # (last event before, t) for each time powerd started: the Mac booted (or powerd
+    # itself restarted); "last event before" is None at the start of a day's file
+    starts: list = field(default_factory=list)
 
 
 def parse_ts(s):
@@ -150,7 +154,7 @@ def pm_event(pm, t, dom, msg, charge=None, asrt=None, reqs=None):
     it formatted."""
     if pm.first is None:
         pm.first = t
-    pm.last = t
+    prev, pm.last = pm.last, t
     if charge is None:
         c = CHARGE_RE.search(msg)
         if c:
@@ -195,6 +199,8 @@ def pm_event(pm, t, dom, msg, charge=None, asrt=None, reqs=None):
             pm.asserts.append(asrt)
             if asrt.name == "com.apple.powermanagement.lidopen" and asrt.action == "Created":
                 pm.lid.append((t, False))
+    elif dom == "Start":
+        pm.starts.append((prev, t))
     elif dom == "Notification":
         if msg.startswith("Display is turned on"):
             pm.display.append((t, True))
@@ -291,14 +297,15 @@ def _pm_to_json(pm):
             "requests": pm.requests,
             "asserts": [[a.t, a.pid, a.proc, a.action, a.atype, a.name, a.held]
                         for a in pm.asserts],
-            "display": pm.display, "battery": pm.battery, "lid": pm.lid}
+            "display": pm.display, "battery": pm.battery, "lid": pm.lid,
+            "starts": pm.starts}
 
 
 def _pm_from_json(j):
     return PM(j["first"], j["last"], [Trans(*x) for x in j["trans"]],
               [tuple(x) for x in j["requests"]], [Assertion(*a) for a in j["asserts"]],
               [tuple(x) for x in j["display"]], [tuple(x) for x in j["battery"]],
-              [tuple(x) for x in j["lid"]])
+              [tuple(x) for x in j["lid"]], [tuple(x) for x in j["starts"]])
 
 
 def asl_day(path, day, today):
@@ -338,6 +345,8 @@ def load_asl():
             continue
         if pm.first is None:
             pm.first = d.first
+        # a start that opens a day's file follows the previous file's last event
+        pm.starts += [(prev if prev is not None else pm.last, t) for prev, t in d.starts]
         pm.last = d.last
         for k in ("trans", "requests", "asserts", "display", "battery", "lid"):
             getattr(pm, k).extend(getattr(d, k))
@@ -449,7 +458,9 @@ def load_lid(t0, t1, quiet=False):
 class Seg:
     start: float
     end: float
-    state: str  # ASLEEP / DARK / AWAKE_OPEN / AWAKE_CLOSED / AWAKE_DESK / AWAKE_UNK
+    # ASLEEP / DARK / OFF (shut down) / AWAKE_OPEN / AWAKE_CLOSED / AWAKE_DESK /
+    # AWAKE_UNK
+    state: str
     kind: str
     reason: str
     depth: str = ""
@@ -482,6 +493,63 @@ class Series:
         return list(zip(self.t[i:j], self.v[i:j]))
 
 
+def off_spans(pm):
+    """[(down, up)]: the Mac was off (or powerd wasn't running) from the last event
+    logged before powerd started to the start itself."""
+    return [(a, b) for a, b in pm.starts if a is not None and b > a]
+
+
+INSTALL_HISTORY = "/Library/Receipts/InstallHistory.plist"
+PANIC_DIRS = ("/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports/Retired")
+_installs = _panics = None
+
+
+def macos_installs():
+    """[(t, "macOS 27.3")] from the install history (dates there are UTC)."""
+    global _installs
+    if _installs is None:
+        _installs = []
+        try:
+            with open(INSTALL_HISTORY, "rb") as f:
+                rows = plistlib.load(f)
+        except (OSError, plistlib.InvalidFileException, ValueError):
+            rows = []
+        for r in rows:
+            name, d = r.get("displayName", ""), r.get("date")
+            if isinstance(d, dt.datetime) and re.match(r"macOS\b", name):
+                _installs.append((d.replace(tzinfo=dt.timezone.utc).timestamp(), name))
+    return _installs
+
+
+def panic_reports():
+    """Modification times of kernel panic reports (written after the restart)."""
+    global _panics
+    if _panics is None:
+        _panics = []
+        for d in PANIC_DIRS:
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            for n in names:
+                if n.endswith(".panic"):
+                    try:
+                        _panics.append(os.path.getmtime(os.path.join(d, n)))
+                    except OSError:
+                        pass
+    return _panics
+
+
+def restart_note(down, up):
+    """Why the Mac restarted, if the install history or a panic report says: a
+    macOS update installed, or a kernel panic. down may be None (unknown)."""
+    lo = up - 3600 if down is None else down
+    if any(lo <= t <= up + 900 for t in panic_reports()):
+        return "after a kernel panic"
+    names = [n for t, n in macos_installs() if lo <= t <= up + 900]
+    return f"{names[-1]} installed" if names else ""
+
+
 def build_segments(pm, lid_rows):
     lid_pts = list(pm.lid) + [(t, v) for t, k, v in lid_rows if k == "lid"]
     lid = Series(lid_pts)
@@ -494,8 +562,11 @@ def build_segments(pm, lid_rows):
     lid = Series(dedup)
     desk = Series([(t, v) for t, k, v in lid_rows if k == "desk"])
 
+    # a restart: off from the last event before it, then awake from the start
+    tr = sorted(pm.trans + [Trans(a, "OFF", "off", "") for a, _ in off_spans(pm)]
+                + [Trans(b, "AWAKE", "start", "start") for _, b in pm.starts],
+                key=lambda x: x.t)
     segs = []
-    tr = pm.trans
     for i, x in enumerate(tr):
         end = tr[i + 1].t if i + 1 < len(tr) else max(NOW, x.t)
         if end <= x.t:
@@ -860,6 +931,7 @@ class Model:
         self.lid = lid
         self.lid_ok = lid_ok
         self.seg_starts = [s.start for s in segs]
+        self.restarts = pm.starts
         self.assert_t = [a.t for a in pm.asserts]
         self.req_t = [r[0] for r in pm.requests]
         self.batt_t = [x[0] for x in pm.battery]
@@ -907,7 +979,7 @@ class Model:
         return aw, dk
 
     def sessions(self):
-        out, cur, first_sleep = [], None, None
+        out, cur, first_sleep, prev = [], None, None, None
 
         def close(ended):
             if (first_sleep is None or
@@ -922,6 +994,12 @@ class Model:
             out.append(cur)
 
         for s in self.segs:
+            last, prev = prev, s
+            if s.state == "OFF":
+                if cur:
+                    close(self.off_label(s, last))
+                    cur = None
+                continue
             if is_user(s):
                 if cur:
                     close(self.end_label(s))
@@ -933,6 +1011,9 @@ class Model:
                     began = sleep_cause(s.reason)
                 elif s.state == "AWAKE_CLOSED":
                     began = "lid closed"
+                elif s.kind == "start":
+                    note = restart_note(*next(r for r in self.restarts if r[1] == s.start))
+                    began = "started up" + (f" · {note}" if note else "")
                 else:
                     began = sleep_cause(s.reason) if s.reason else "?"
                 cur = Span(s.start, s.end, began, "")
@@ -944,6 +1025,13 @@ class Model:
         # under a minute, keep only real sleeps (drop brief unused wakes between uses)
         return [x for x in out if x.end - x.start >= 60 or
                 any(s.state == "ASLEEP" for s in self.segs_in(x.start, x.end))]
+
+    def off_label(self, seg, last):
+        """What ended a session that ends with the Mac going off (seg, state OFF);
+        last is the stretch just before it."""
+        how = "turned off while asleep" if last and not last.awake else "turned off"
+        note = restart_note(seg.start, seg.end)
+        return f"{how}; started up {fmt_t(seg.end)}" + (f" · {note}" if note else "")
 
     def end_label(self, seg):
         """What ended a session (seg is the first stretch of use), as a cause in
@@ -987,6 +1075,8 @@ class Stats:
     batt_samples: list  # (t, src, pct): last reading before the span, then all inside it
     brief: list  # (Seg, cause): full wakes that went back to sleep without being used
     holds: dict  # name -> Hold: background tasks' time holding up this span's dark wakes
+    restarts: list = field(default_factory=list)  # (down or None, up) with up in the span
+    off_asleep: bool = False  # the span ends with the Mac turned off while asleep
 
     @property
     def stuck(self):
@@ -1051,6 +1141,10 @@ class Stats:
     @property
     def closed_awake(self):
         return self.secs.get("AWAKE_CLOSED", 0)
+
+    @property
+    def off(self):
+        return self.secs.get("OFF", 0)
 
     @property
     def asleep(self):
@@ -1129,9 +1223,13 @@ def compute(model, span):
     for s, _, _ in dws:
         if s.dur > 300:
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
+    restarts = [(d, u) for d, u in model.restarts if a < u <= b or (d is not None and a < d <= b)]
+    after = model.segs_in(b, b + 1)
+    off_asleep = (bool(after) and after[0].state == "OFF" and bool(segs)
+                  and segs[-1].state in ("ASLEEP", "DARK"))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
-                 samples, brief, holds)
+                 samples, brief, holds, restarts, off_asleep)
 
 
 @dataclass
@@ -1223,6 +1321,8 @@ def top_bg(asserts, wake, n):
 
 def session_note(st):
     notes = []
+    if st.off_asleep:
+        notes.append("⚠ turned off while asleep")
     if st.never_slept:
         notes.append("⚠ lid closed, never slept")
     elif st.closed_awake > 600:
@@ -1627,6 +1727,11 @@ def render_blockers():
 
 # ------------------------------------------------------------------- report
 
+def batt_at(model, t):
+    """The last battery reading at or before t: (t, source, percent), or None."""
+    i = bisect.bisect_right(model.batt_t, t) - 1
+    return model.pm.battery[i] if i >= 0 else None
+
 
 def render_full(model, st, verbose=False):
     sp = st.span
@@ -1636,9 +1741,33 @@ def render_full(model, st, verbose=False):
 
     L.append(f"{'Began':<9}{sp.began}")
     L.append(f"{'Ended':<9}{sp.ended}")
+    for down, up in st.restarts:
+        if up > sp.end:  # the Ended line says it
+            continue
+        note = restart_note(down, up)
+        off = f"off {fmt_dur(up - down)}" if down is not None and up - down >= 600 else ""
+        L.append(f"{'Restart':<9}{fmt_t(up)}" + "".join(f" · {x}" for x in (note, off) if x))
     if not model.lid_ok:
         L.append("         (lid data unavailable: awake-with-lid-closed can't be detected)")
     L.append("")
+
+    if st.off_asleep:
+        down, up = next(((d, u) for d, u in model.restarts if d is not None and d >= sp.end - 1),
+                        (sp.end, None))
+        body = (f"The log stops at {fmt_t(sp.end, day=False)} with the Mac asleep" +
+                (f" and picks up again when it started up at {fmt_t(up)}" if up else "") +
+                ": it turned off somewhere in between. A sleeping Mac turns off only if its "
+                "battery runs out, it loses power, or the system crashes.")
+        b = batt_at(model, sp.end)
+        if b and b[1] == "Battery":
+            body += f" The last battery reading was {b[2]}%" + (
+                ", so it most likely ran out." if b[2] <= 10 else
+                ", so a dead battery is unlikely.")
+        elif b:
+            body += " It was on AC power, so a power cut or a crash is more likely."
+        if up and restart_note(down, up) == "after a kernel panic":
+            body += " A kernel panic report was written when it started up: it crashed."
+        L += finding("turned off while asleep", body)
 
     if st.closed_awake > 600 or st.never_slept:
         head = ("LID CLOSED BUT NEVER SLEPT" if st.never_slept
@@ -1671,6 +1800,8 @@ def render_full(model, st, verbose=False):
     d = st.dur
     parts = [f"asleep {fmt_dur(st.asleep)} ({pct(st.asleep, d)})",
              f"dark wakes {fmt_dur(st.dark)} ({pct(st.dark, d)})"]
+    if st.off:
+        parts.append(f"off {fmt_dur(st.off)} ({pct(st.off, d)})")
     if st.closed_awake:
         parts.append(f"awake, lid closed {fmt_dur(st.closed_awake)} ({pct(st.closed_awake, d)})")
     user = st.user
@@ -1868,7 +1999,7 @@ def timeline(model, a, b, step):
     per state, one character per `step`, each character two half-step slots.
     Each slot is drawn in exactly one row, so the rows read like a sleep-depth
     chart. The "full wake" row (fully awake with the lid closed, nobody using
-    it) is left out when empty.
+    it) is left out when empty. Time the Mac was off is blank.
 
     A slot counts as a wake only if the Mac was up for over a minute of it
     (every night has dozens of 2-second timer wakes; showing them makes a
@@ -1884,15 +2015,16 @@ def timeline(model, a, b, step):
         """Index into TL_ROWS for the slot starting at t, or None for no data
         (before the log starts, or in the future)."""
         e = t + half
-        ss = [] if t >= NOW or e <= model.pm.first else model.segs_in(t, e)
+        ss = [] if t >= NOW or e <= model.pm.first else [
+            s for s in model.segs_in(t, e) if s.state != "OFF"]
         if not ss:
             return None
         user = sum(s.dur for s in ss if s.user)
         closed = sum(s.dur for s in ss if s.state == "AWAKE_CLOSED")
         # awake but not in use (e.g. woken by a display's presence sensor) draws
         # like a dark wake: the Mac was up, nobody was using it
-        dark = sum(s.dur for s in ss if s.state == "DARK" or (s.awake and not s.user
-                                                              and s.state != "AWAKE_CLOSED"))
+        dark = sum(s.dur for s in ss if s.state == "DARK" or (
+            s.awake and not s.user and s.state != "AWAKE_CLOSED"))
         asleep = sum(s.dur for s in ss if s.state == "ASLEEP")
         for k, v in enumerate((user, closed, dark)):
             if v > 60:
@@ -2044,9 +2176,18 @@ def render_list(model, sessions, short=False):
         sp = st.span
         rows.append((i, sp, st))
         end = "now" if sp.ended == "ongoing" else lt(sp.end).strftime("%m/%d %H:%M")
-        lines.append(f"{i:>2}  {lt(sp.start).strftime('%m/%d %H:%M'):<13}{end:<12}{fmt_hm(st.dur):>7}"
-                     f"{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  {session_note(st)}")
-    return "\n".join(L + lines[::-1]), rows, len(stats) - len(shown)
+        lines.append((sp.start, f"{i:>2}  {lt(sp.start).strftime('%m/%d %H:%M'):<13}{end:<12}"
+                      f"{fmt_hm(st.dur):>7}{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  "
+                      f"{session_note(st)}".rstrip()))
+    # restarts, in time order among the sessions
+    for down, up in model.restarts:
+        bits = [restart_note(down, up)]
+        if down is not None and up - down >= 600:
+            bits.append(f"off {fmt_dur(up - down)}")
+        lines.append((up, f"    {lt(up).strftime('%m/%d %H:%M'):<13}↻ started up" +
+                      "".join(f" · {b}" for b in bits if b)))
+    lines.sort()
+    return "\n".join(L + [x for _, x in lines]), rows, len(stats) - len(shown)
 
 
 # -------------------------------------------------------------------- input
@@ -2134,7 +2275,8 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
   powerd's ASL store     /var/log/powermanagement, one file per day, read with
                          `syslog -f`: sleep, wake and dark-wake events with reasons
                          and durations, the wake each sleep armed ("Wake Requests"),
-                         power assertions (who blocked sleep), display on/off.
+                         power assertions (who blocked sleep), display on/off, and
+                         powerd starting (a restart: the log stops while the Mac is off).
                          Retention: ~14 days. This is the data behind `pmset -g log`,
                          which is used instead if the files can't be read (slower,
                          and it shows only the last ~7 days).
@@ -2156,6 +2298,11 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
                          --blockers also reads powerd's ASL store for sleeps that
                          input cancelled in the last 24h (display off and straight
                          back on, with a device's input at that moment).
+  install history        /Library/Receipts/InstallHistory.plist: macOS updates, to say
+                         that one was installed at a restart.
+  panic reports          /Library/Logs/DiagnosticReports/*.panic: a kernel panic report
+                         written at a restart means the Mac crashed. Shutdown causes
+                         aren't kept, so a restart is otherwise just a restart.
 
 Not visible: where network traffic went (hosts), redacted <private> log fields,
 the Bluetooth-wake setting (shown instead as Bluetooth-caused wakes), anything
