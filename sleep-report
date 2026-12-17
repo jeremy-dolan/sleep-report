@@ -2343,7 +2343,11 @@ def main():
     ap.add_argument("--until", metavar="WHEN", help="window end for --since (default: now)")
     ap.add_argument("--all", action="store_true",
                     help="list sessions under 1h too, in the menu or with --list or --session (renumbers them)")
-    ap.add_argument("--no-lid", action="store_true", help="skip the unified-log lid lookup (faster, misses 'lid closed but awake')")
+    ap.add_argument("--no-lid", action="store_true",
+                    help="skip the unified-log lid lookup (faster, misses 'lid closed but "
+                         "awake'); may cause sleep sessions to be split differently, so for "
+                         "--session, use --no-lid if you also used it for --list when "
+                         "enumerating the sessions.")
     ap.add_argument("-v", "--verbose", action="store_true", help="show raw wake reasons")
     args = ap.parse_args()
 
