@@ -229,6 +229,8 @@ and a warning at the top of the report:
    ⚠ Pro Controller (game controller) cancelled sleep 2×, last 12/16 00:29
   ```
 
+- **Forced sleep.** macOS put the Mac to sleep because the battery was
+  critically low or the Mac was overheating.
 - **Turned off while asleep.** The log stops with the Mac asleep and resumes
   at a restart: the battery ran out (the report gives the last reading), it
   lost power, or it crashed.

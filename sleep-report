@@ -677,7 +677,19 @@ def wake_cause(reason):
     return r[:60]
 
 
+# sleeps macOS forces, whatever the user or apps want (IOPMPrivate.h's reasons)
+FORCED_SLEEP = ((re.compile(r"Low Power"), "battery critically low"),
+                (re.compile(r"Thermal"), "overheating (thermal emergency)"))
+
+
+def forced_cause(reason):
+    return next((label for rx, label in FORCED_SLEEP if rx.search(reason)), None)
+
+
 def sleep_cause(reason):
+    forced = forced_cause(reason)
+    if forced:
+        return forced
     if reason == "Clamshell Sleep":
         return "lid closed"
     if reason == "Idle Sleep":
@@ -1143,6 +1155,7 @@ class Stats:
     holds: dict  # name -> Hold: background tasks' time holding up this span's dark wakes
     immediate: list = field(default_factory=list)  # (t, secs, cause): see immediate_wakes()
     cancelled: list = field(default_factory=list)  # (t, product, kind): cancelled_sleeps()
+    forced: list = field(default_factory=list)  # (t, cause): sleeps macOS forced
     restarts: list = field(default_factory=list)  # (down or None, up) with up in the span
     off_asleep: bool = False  # the span ends with the Mac turned off while asleep
 
@@ -1297,13 +1310,15 @@ def compute(model, span):
             long_dark.append((s, top_bg(model.asserts_in(s.start, s.end), s, 3)))
     immediate = [x for x in model.immediate if a <= x[0] < b]
     cancelled = [x for x in model.cancelled if a <= x[0] < b]
+    forced = [(s.start, forced_cause(s.reason)) for s in segs
+              if s.kind in ("sleep", "to_dark") and forced_cause(s.reason)]
     restarts = [(d, u) for d, u in model.restarts if a < u <= b or (d is not None and a < d <= b)]
     after = model.segs_in(b, b + 1)
     off_asleep = (bool(after) and after[0].state == "OFF" and bool(segs)
                   and segs[-1].state in ("ASLEEP", "DARK"))
     return Stats(span, secs, dws, len(ons), period, trig, dmgrace,
                  batt[0] if batt else None, batt[-1] if batt else None, depths, long_dark,
-                 samples, brief, holds, immediate, cancelled, restarts, off_asleep)
+                 samples, brief, holds, immediate, cancelled, forced, restarts, off_asleep)
 
 
 @dataclass
@@ -1394,7 +1409,7 @@ def top_bg(asserts, wake, n):
 
 
 def session_note(st):
-    notes = []
+    notes = [f"⚠ forced sleep: {cause}" for _, cause in st.forced[:1]]
     if st.off_asleep:
         notes.append("⚠ turned off while asleep")
     if st.never_slept:
@@ -1873,6 +1888,21 @@ def render_full(model, st, verbose=False):
     if not model.lid_ok:
         L.append("         (lid data unavailable: awake-with-lid-closed can't be detected)")
     L.append("")
+
+    for t, cause in st.forced:
+        b = batt_at(model, t)
+        if cause.startswith("battery"):
+            pct_txt = f" ({b[2]}%)" if b and b[1] == "Battery" else ""
+            L += finding(f"forced sleep at {fmt_t(t, day=False)}: battery critically low",
+                         f"macOS put the Mac to sleep because the battery was almost empty"
+                         f"{pct_txt}, whatever apps or settings wanted. It sleeps this way "
+                         "even while someone is using it.")
+        else:
+            L += finding(f"forced sleep at {fmt_t(t, day=False)}: overheating",
+                         "macOS put the Mac to sleep because it was too hot (a thermal "
+                         "emergency), whatever apps or settings wanted. Check that it isn't "
+                         "covered or in a bag, that the room isn't hot, and that nothing was "
+                         "using the CPU heavily for a long time (CPU time below).")
 
     if st.off_asleep:
         down, up = next(((d, u) for d, u in model.restarts if d is not None and d >= sp.end - 1),
