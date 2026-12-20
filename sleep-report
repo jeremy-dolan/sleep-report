@@ -2067,9 +2067,9 @@ def render_full(model, st, verbose=False):
             else:  # Summary/TurnedOff/...: present, but not (re)started in span
                 seen.add(k)
         L.append("Kept awake by (sleep blockers while awake with the lid closed)")
-        L.append(f"  {'process':<14}{'kind':<19}{'what':<40}{'starts':>7}")
+        L.append(f"  {'process':<14}{'kind':<18}{'what':<40}{'starts':>6}")
         for (proc, kind, what), n in cnt.most_common(8):
-            L.append(f"  {proc[:13]:<14}{kind:<19}{what[:39]:<40}{n:>7,}")
+            L.append(f"  {proc[:13]:<14}{kind:<18}{what[:39]:<40}{n:>6,}")
         steady = sorted({f"{p}: {w}" for p, _, w in seen - set(cnt)})
         if steady:
             L.append("  also held (started earlier):")

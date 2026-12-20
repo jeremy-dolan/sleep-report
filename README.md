@@ -70,10 +70,10 @@ Timeline     02    03    04    05    06    07    08    09
 Wakes    none
 
 Kept awake by (sleep blockers while awake with the lid closed)
-  process       kind               what                                     starts
-  WindowServer  user activity      HID input from "USB Receiver"             2,328
-  WindowServer  blocks ALL sleep   WindowServer.DMGrace                      2,328
-  firefox       keeps display on   video-playing                             1,204
+  process       kind              what                                    starts
+  WindowServer  user activity     HID input from "USB Receiver"            2,328
+  WindowServer  blocks ALL sleep  WindowServer.DMGrace                     2,328
+  firefox       keeps display on  video-playing                            1,204
   also held (started earlier):
     AddressBookSourceSync: Address Book Source Sync
     Claude: Electron
