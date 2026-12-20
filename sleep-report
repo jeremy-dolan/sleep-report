@@ -494,6 +494,9 @@ class Series:
 
 
 IDLE_MIN = 600  # seconds: display off this long while awake counts as not in use
+# seconds: powerd sets desktop mode (lid closed, external display) a few seconds
+# after a lid-closed wake (seen 1-12s), so read it this long after the wake
+DESK_GRACE = 30
 
 
 def off_spans(pm):
@@ -602,7 +605,8 @@ def build_segments(pm, lid_rows):
             if closed is None:
                 st = "AWAKE_UNK"
             elif closed:
-                st = "AWAKE_DESK" if desk.at(ct) else "AWAKE_CLOSED"
+                st = ("AWAKE_DESK" if desk.at(min(ct + DESK_GRACE, cend))
+                      else "AWAKE_CLOSED")
             else:
                 st = "AWAKE_OPEN"
             kind, reason, depth = (x.kind, x.reason, x.depth) if k == 0 else (
