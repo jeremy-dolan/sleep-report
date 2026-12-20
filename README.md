@@ -167,7 +167,7 @@ CPU time (powerlog covers 100% of this span)
   spotlightknowledged                43m
   mediaanalysisd                     39m
   Claude Duet                        22m
-  tgondeviceinferenceproviderse      19m
+  tgondeviceinferenceproviders…      19m
   Firefox                            17m
   kernel_task                        15m
   photolibraryd                       7m
