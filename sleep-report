@@ -747,7 +747,9 @@ def norm_name(a, limit=59):
     m = re.match(r"osservice<(?:com\.apple\.)?([^(>]+)", n)
     if m:
         return m.group(1)
-    n = re.sub(r"^DASActivity:\d+:", "", n)
+    # dasd's name for a task it runs: "DASActivity:501:", "DASActivity-ClientRequested:501:"
+    # (the app asked for it), or "DASActivity:" with no user id
+    n = re.sub(r"^DASActivity(?:-ClientRequested)?:(?:\d+:)?", "", n)
     n = re.sub(r"NSURLSessionTask [0-9A-F-]{36}( \(PowerNap\))?", "network transfer", n)
     # a UUID becomes "...", taking the dots around it ("x.UUID.y" -> "x...y", not "x.....y")
     n = re.sub(r"\.?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\.?", "...", n)
