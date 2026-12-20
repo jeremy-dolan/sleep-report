@@ -576,6 +576,24 @@ def display_off(display, a, b):
     return [(x, y) for x, y in out if y - x >= IDLE_MIN]
 
 
+def desk_spans(desk, a, b):
+    """[(start, end, on)]: a lid-closed stretch [a, b] split by desktop mode (lid
+    closed with an external display). powerd sets it a few seconds after a wake,
+    clears it just before sleep, and can drop it for seconds (a display or dock
+    reconnecting), so it is read DESK_GRACE after the start, and a change counts
+    only if it still holds DESK_GRACE later. A lasting change needs something
+    blocking all sleep: undocking a closed laptop otherwise puts it to sleep."""
+    on = bool(desk.at(min(a + DESK_GRACE, b)))
+    out, t0 = [], a
+    for t, _ in desk.changes(a + DESK_GRACE, b - DESK_GRACE):
+        v = bool(desk.at(t + DESK_GRACE))
+        if v != on:
+            out.append((t0, t, on))
+            t0, on = t, v
+    out.append((t0, b, on))
+    return out
+
+
 def build_segments(pm, lid_rows):
     lid_pts = list(pm.lid) + [(t, v) for t, k, v in lid_rows if k == "lid"]
     lid = Series(lid_pts)
@@ -601,21 +619,24 @@ def build_segments(pm, lid_rows):
         if x.state != "AWAKE":
             segs.append(Seg(x.t, end, x.state, x.kind, x.reason, x.depth))
             continue
-        # split awake time by lid state
+        # split awake time by lid state, and lid-closed time by desktop mode
         cuts = [(x.t, lid.at(x.t))] + lid.changes(x.t, end)
+        parts = []
         for k, (ct, closed) in enumerate(cuts):
             cend = cuts[k + 1][0] if k + 1 < len(cuts) else end
             if cend <= ct:
                 continue
-            if closed is None:
-                st = "AWAKE_UNK"
-            elif closed:
-                st = ("AWAKE_DESK" if desk.at(min(ct + DESK_GRACE, cend))
-                      else "AWAKE_CLOSED")
-            else:
-                st = "AWAKE_OPEN"
-            kind, reason, depth = (x.kind, x.reason, x.depth) if k == 0 else (
+            cause = (x.kind, x.reason, x.depth) if k == 0 else (
                 "lid", "lid closed" if closed else "lid opened", "")
+            if not closed:
+                parts.append((ct, cend, "AWAKE_UNK" if closed is None else "AWAKE_OPEN", cause))
+                continue
+            for d0, d1, on in desk_spans(desk, ct, cend):
+                if d0 > ct:
+                    cause = ("desk", "external display " + ("connected" if on else
+                                                             "disconnected"), "")
+                parts.append((d0, d1, "AWAKE_DESK" if on else "AWAKE_CLOSED", cause))
+        for ct, cend, st, (kind, reason, depth) in parts:
             if st == "AWAKE_CLOSED":
                 segs.append(Seg(ct, cend, st, kind, reason, depth))
                 continue
@@ -980,6 +1001,11 @@ class Span:
     is_session: bool = True
 
 
+# Began causes for a session that starts awake (no sleep yet): sessions() adds
+# "did not sleep" or "stayed awake ... before sleeping" to these
+AWAKE_BEGAN = ("lid closed", "display off", "external display disconnected")
+
+
 class Model:
     def __init__(self, pm, segs, lid, lid_ok):
         self.pm = pm
@@ -1044,9 +1070,9 @@ class Model:
         def close(ended):
             if (first_sleep is None or
                     first_sleep.start - cur.start > 0.9 * (cur.end - cur.start)):
-                if cur.began in ("lid closed", "display off"):
+                if cur.began in AWAKE_BEGAN:
                     cur.began += " — did not sleep"
-            elif cur.began in ("lid closed", "display off"):
+            elif cur.began in AWAKE_BEGAN:
                 gap = first_sleep.start - cur.start
                 cur.began = (sleep_cause(first_sleep.reason) if gap < 120 else
                              f"{cur.began} — stayed awake {fmt_dur(gap)} before sleeping")
@@ -1070,7 +1096,7 @@ class Model:
                 if s.kind in ("sleep", "to_dark"):
                     began = sleep_cause(s.reason)
                 elif s.state == "AWAKE_CLOSED":
-                    began = "lid closed"
+                    began = s.reason if s.kind == "desk" else "lid closed"
                 elif s.state == "AWAKE_IDLE":
                     began = "display off"
                 elif s.kind == "start":
@@ -1124,6 +1150,8 @@ class Model:
     def end_label(self, seg):
         """What ended a session (seg is the first stretch of use), as a cause in
         plain words, like the Began line's."""
+        if seg.kind == "desk":  # an external display connected with the lid closed
+            return seg.reason
         if seg.kind == "display":  # display came back on, likely from input
             dev = self.input_at(seg.start)
             return f"display turned on by {dev}" if dev else "display turned on"
