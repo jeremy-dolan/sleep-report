@@ -129,7 +129,7 @@ Ended    keyboard, mouse or trackpad (device not recorded)
      mlhost  (telemetry.daily)                                     1h09m
      corespotlight  (knowledge)                                    1h00m
 
-Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
+Time     asleep 5h00m (56%) · dark wakes 3h53m (44%) · awake 1m10s (0%)
 Battery  on AC (100%)
 
 Timeline     00    01    02    03    04    05    06    07    08    09
@@ -147,6 +147,8 @@ Wakes    21 dark wakes, 3h53m in total
     06:17   1h02m  kept up by corespotlight (1h00m), mediaanalysisd (36m)
     07:51   1h11m  kept up by Safari (whole time)
     09:18      8m  kept up by Safari (whole time)
+  1 brief full wake, not used (1m10s in total)
+      1×  HID input from "Dell Presence Sensor U3224KZ"
 
 Background work during dark wakes (from power assertions)
   task                                                           runs   awake
