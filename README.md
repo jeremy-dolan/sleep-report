@@ -14,9 +14,8 @@ sleep-report --settings      # power settings and what each one does
 ```
 
 Tested on macOS 26 and 27. Python 3, standard library only, no root needed.
-Data comes from powerd's log (`/var/log/powermanagement`, or `pmset -g log` as
-a fallback), the unified log, and the powerlog database. Sleep history goes
-back about two weeks.
+Reads powerd's log, the unified log and the powerlog database (`--sources` for
+details); sleep history goes back about two weeks.
 
 ## Examples
 
@@ -46,8 +45,6 @@ Choice [Enter = 1]:
 <summary>Example report: a USB receiver kept a closed laptop awake (Session #5)</summary>
 
 ```
-Choice [Enter = 1]: 5
-
 ── Session 5 ───────────────────────────────────────────────────────────────────────────────────────
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h38m)
 Began    lid closed — did not sleep
@@ -75,8 +72,6 @@ Kept awake by (sleep blockers while awake with the lid closed)
   WindowServer  blocks ALL sleep  WindowServer.DMGrace                     2,328
   firefox       keeps display on  video-playing                            1,204
   also held (started earlier):
-    AddressBookSourceSync: Address Book Source Sync
-    Claude: Electron
     apsd: apsd-keepalive-push.apple.com-NonCellular
     coreaudiod: audio stream
     coreaudiod: audio → USB-C Dock Audio
@@ -196,16 +191,14 @@ Scheduled wakes
 
 </details>
 
-## What the list and reports flag
+## What gets flagged
 
-Besides dark wakes and background tasks, these get a ⚠ in the session list
-and a warning at the top of the report:
+Besides dark wakes and background tasks, `sleep-report` will flag:
 
 - **Awake with the display off.** The display turned off and nobody used the
-  Mac, but it didn't sleep (with the lid open, or closed at a desk). Ten
-  minutes or more of this counts as not in use, so it starts a session of its
-  own, and the report lists the power assertions that blocked idle sleep
-  meanwhile:
+  Mac, but it didn't sleep. Ten minutes or more of this counts as not in use,
+  so it starts a session of its own, and the report lists the power assertions
+  that blocked idle sleep meanwhile:
 
   ```
   Session  Tue 12/15 17:36:19 → Tue 12/15 21:36:51  (4h01m)
@@ -213,22 +206,22 @@ and a warning at the top of the report:
   Ended    display turned on by Matias Wired Keyboard (keyboard)
 
   ⚠  DISPLAY OFF BUT NEVER SLEPT
-     The display was off, so nobody was using the Mac, but it stayed awake. Blocking idle sleep:
-       coreaudiod             audio stream                                                 4h01m
-       coreaudiod             audio → U3224KB/A                                            4h01m
-       AddressBookSourceSync  Address Book Source Sync                                        2m
-     coreaudiod holds these while an app keeps audio output running, even when nothing audible
-     plays (e.g. a web page with audio).
+     The display was off, but the Mac stayed awake. Blocking idle sleep:
+       coreaudiod             audio stream                           4h01m
+       coreaudiod             audio → U3224KB/A                      4h01m
+       AddressBookSourceSync  Address Book Source Sync                  2m
+     coreaudiod holds these while an app keeps audio output running, even when
+     nothing audible plays (e.g. a web page with audio).
   ```
 
-- **Woke within a minute of sleeping.** A sleep that ended in a full wake
-  within 60 seconds, from anything but the lid or the power button, with the
-  input device when the log names it. Input that stopped sleep more than once
-  (woke it like this, or cancelled a sleep as the display turned off) is
-  listed under the sessions:
+- **Woke within a minute of sleeping.** A full wake within 60 seconds of
+  sleep, not from the lid or power button, naming the input device when the
+  log does. A device that stopped sleep more than once (like this, or by
+  sending input as the display turned off, cancelling the sleep) is listed
+  under the sessions:
 
   ```
-   ⚠ Pro Controller (game controller) cancelled sleep 2×, last 12/16 00:29
+   ⚠ Pro Controller (game controller) cancelled sleep 15×, last 12/15 00:29
   ```
 
 - **Forced sleep.** macOS put the Mac to sleep because the battery was
@@ -237,8 +230,8 @@ and a warning at the top of the report:
   at a restart: the battery ran out (the report gives the last reading), it
   lost power, or it crashed.
 
-Restarts are listed among the sessions, with the macOS update installed or the
-kernel panic behind them when the install history or a panic report says so:
+Restarts are listed among the sessions, with the macOS update or kernel panic
+behind them, when known:
 
 ```
     12/16 09:36  ↻ started up · macOS 27.3 installed
@@ -250,13 +243,8 @@ kernel panic behind them when the install history or a panic report says so:
 how long each blocker has been held, and when it lets go. Blockers that exist
 only because someone is using the Mac are listed apart, as not counted.
 
-Warnings come first. One is an input device keeping the Mac awake: a game
-controller sending input right now, or any device whose input cancelled a sleep
-in the last 24 hours. A cancelled sleep is not a wake, so it shows up nowhere
-else: the display turns off, the device sends input at that moment, the display
-comes straight back on, and the Mac never sleeps. A game controller can do this
-untouched, because macOS counts every tiny change in its stick readings as
-input.
+Warnings come first, such as an input device that keeps cancelling sleep (see
+the example).
 
 ```
 % sleep-report --blockers
@@ -287,8 +275,7 @@ Not counted  recent input from "Matias Wired Keyboard" and the display being on:
 
 `--settings` (or `s` in the menu) lists the power settings, with what each
 one does and how it shows up in a report, and marks the ones that can wake the
-Mac or keep it awake. These are the current values: macOS keeps no history of
-them.
+Mac or keep it awake.
 
 ```
 % sleep-report --settings

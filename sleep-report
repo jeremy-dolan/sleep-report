@@ -1969,7 +1969,7 @@ def render_full(model, st, verbose=False):
                 if r[2] >= 60][:6]
         head = ("display off but never slept" if st.never_slept and st.idle_awake > st.closed_awake
                 else f"awake {fmt_dur(st.idle_awake)} with the display off")
-        body = ("The display was off, so nobody was using the Mac, but it stayed awake. " +
+        body = ("The display was off, but the Mac stayed awake. " +
                 ("Blocking idle sleep:" if rows else
                  "No power assertion in the log covers that time: check the sleep timer "
                  "(--settings)."))
