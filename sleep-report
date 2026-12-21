@@ -704,7 +704,7 @@ def wake_cause(reason):
         return "notification"
     if "UserActivity" in r:
         return "user-activity assertion"
-    return cut(r, 60)
+    return r
 
 
 # sleeps macOS forces, whatever the user or apps want (IOPMPrivate.h's reasons)
@@ -742,9 +742,9 @@ def requester(entry):
     return f"{entry['process']} ({entry['request']})"
 
 
-def norm_name(a, limit=59):
-    # cut before callers group by the name, so long names that share their first
-    # 58 characters count as one (58 plus the "…")
+def norm_name(a):
+    """A power assertion's name in plain words, uncut: callers group by it, and
+    cut it to fit only where they print it."""
     n = a.name or ""
     m = re.search(r"product:(.+?) eventType", n)
     if m:
@@ -775,7 +775,7 @@ def norm_name(a, limit=59):
     # a UUID becomes "...", taking the dots around it ("x.UUID.y" -> "x...y", not "x.....y")
     n = re.sub(r"\.?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\.?", "...", n)
     n = re.sub(r"^com\.apple\.", "", n)
-    return n if limit is None else cut(n, limit)
+    return n
 
 
 BLOCKER_TYPES = {
@@ -1463,7 +1463,7 @@ def session_note(st):
             notes.append(f"⚠ awake {fmt_dur(st.idle_awake)} display off")
     if len(st.immediate) == 1:
         _, secs, cause = st.immediate[0]
-        notes.append(f"⚠ woke after {fmt_dur(secs)}: {cause}")
+        notes.append(f"⚠ woke after {fmt_dur(secs)}: {cut(cause, 60)}")
     elif st.immediate:
         notes.append(f"⚠ {len(st.immediate)} wakes within a minute of sleeping")
     if st.high_drain:
@@ -1844,7 +1844,7 @@ def render_blockers():
         w = max(len("process"), *map(len, procs))
         L.append(f"  {'process':<{w}}  {'kind':<17}  {'held':>6}  releases")
         for a, proc in zip(shown, procs):
-            what = norm_name(a, None)
+            what = norm_name(a)
             if a.for_pid:
                 what += f" (for {proc_name(a.for_pid)})"
             rel = f"in {fmt_dur(a.timeout)}" if a.timeout else "—"
@@ -1919,7 +1919,7 @@ def render_full(model, st, verbose=False):
     L.append(f"{title:<9}{fmt_t(sp.start, secs=True)} → {fmt_t(sp.end, secs=True)}  ({fmt_dur(st.dur)})")
 
     L.append(f"{'Began':<9}{sp.began}")
-    L.append(f"{'Ended':<9}{sp.ended}")
+    L.append(f"{'Ended':<9}{cut(sp.ended, 71)}")
     for down, up in st.restarts:
         if up > sp.end:  # the Ended line says it
             continue
@@ -1991,7 +1991,7 @@ def render_full(model, st, verbose=False):
             L.append(f"   Display cycled off→on {st.display_cycles:,}×, every ~{st.display_period:.0f}s.")
         if st.display_trigger:
             who, n = st.display_trigger.most_common(1)[0]
-            chain = f"   Each time: {who} ({n:,}×) → counted as user activity"
+            chain = f"   Each time: {cut(who, 59)} ({n:,}×) → counted as user activity"
             L.append(chain)
             if st.dmgrace:
                 L.append("   → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.")
@@ -2064,17 +2064,17 @@ def render_full(model, st, verbose=False):
                         f"{app} ({'whole time' if o >= s.dur - 60 else fmt_hm(o)})"
                         for app, o in kept)
                 else:
-                    what = "ran: " + (", ".join(names) if names else "?")
+                    what = "ran: " + (", ".join(cut(x, 59) for x in names) if names else "?")
                 L.append(f"    {fmt_t(s.start, day=False)}  {fmt_hm(s.dur):>6}  {what}")
     if st.brief:
         L.append(f"  {len(st.brief)} brief full wake{'s' if len(st.brief) > 1 else ''}, not used "
                  f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
         for cause, n in collections.Counter(c for _, c in st.brief).most_common():
-            L.append(f"    {n:>3}×  {cause}")
+            L.append(f"    {n:>3}×  {cut(cause, 70)}")
     if st.immediate:
         L.append("  ⚠ woke within a minute of sleeping")
         for t, secs, cause in st.immediate:
-            L.append(f"    {fmt_t(t, day=False)}  {fmt_hm(secs):>6}  {cause}")
+            L.append(f"    {fmt_t(t, day=False)}  {fmt_hm(secs):>6}  {cut(cause, 61)}")
     if st.cancelled:
         L.append("  ⚠ input cancelled sleep (display off, then straight back on, no sleep)")
         for t, product, kind in st.cancelled:
@@ -2423,7 +2423,7 @@ def input_warnings(model):
         seen[cause, "woke the Mac within a minute of sleeping"].append(t)
     for t, product, kind in model.cancelled:
         seen[f"{product} ({kind})" if kind else product, "cancelled sleep"].append(t)
-    return [f" ⚠ {dev} {what} {len(ts)}×, last {lt(max(ts)).strftime('%m/%d %H:%M')}"
+    return [f" ⚠ {cut(dev, 60)} {what} {len(ts)}×, last {lt(max(ts)).strftime('%m/%d %H:%M')}"
             for (dev, what), ts in sorted(seen.items(), key=lambda kv: -max(kv[1]))
             if len(ts) > 1]
 
