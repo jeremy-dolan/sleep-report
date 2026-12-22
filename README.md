@@ -1,8 +1,27 @@
 # sleep-report
 
-Report macOS sleep and wake activity (dark wakes, wake causes, sleep blockers,
-and per-process CPU and network). A dark wake is when the Mac wakes from sleep
-for background work and the screen stays off.
+I don't like it when my computer does things I didn't tell it to do,
+particularly if it's not transparent about what it did. MacOS sleep is
+especially egregious in this regard: during sleep, modern Macs wake 2–4 times
+every hour for maintenance. Dozens of obscure, undocumented processes run
+during these "dark wakes" (with the screen off), each with the authority to
+block the system from getting back to sleep.
+
+Typically, the result is convenient functionality. But when something goes
+wrong--e.g., a hung process, or hours spent awake due to a glitchy USB
+peripheral sending phantom input--you'll probably never realize. If things are
+in a really bad state, you might at least wake up to a hot-to-the-touch laptop,
+clueing you into its insomnia. But even then, good luck figuring out what kept
+it churning all night, and why.
+
+`sleep-report` lets your Mac tell how it slept last night: what woke it, what
+kept it awake, which processes used significant CPU and network, and what is
+blocking sleep right now. When it can, it also tells you what to do about it.
+
+MacOS records all this information, but it's scattered across `powerd`'s log
+(`/var/log/powermanagement`), the unified log (`log show`), and an undocumented
+powerlog database (`/private/var/db/powerlog/...`). `sleep-report` pieces them
+together and offers a coherent picture of what went down.
 
 ```
 sleep-report                 # pick from recent sessions, or a window, blockers, settings
@@ -14,8 +33,7 @@ sleep-report --settings      # power settings and what each one does
 ```
 
 Tested on macOS 26 and 27. Python 3, standard library only, no root needed.
-Reads powerd's log, the unified log and the powerlog database (`--sources` for
-details); sleep history goes back about two weeks.
+Sleep history goes back about two weeks; see `--sources` for more details.
 
 ## Examples
 
