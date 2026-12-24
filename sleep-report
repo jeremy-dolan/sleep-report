@@ -2222,8 +2222,9 @@ def timeline(model, a, b, step):
     """(ruler, [(label, strip), ...]) for [a, b] widened to whole hours: one row
     per state, one character per `step`, each character two half-step slots.
     Each slot is drawn in exactly one row, so the rows read like a sleep-depth
-    chart. The "full wake" row (fully awake with the lid closed or the display
-    off, nobody using it) is left out when empty. Time the Mac was off is blank.
+    chart. The "full wake" row (fully awake, but nobody using it: lid closed,
+    display off, or e.g. woken by a display's presence sensor) is left out when
+    empty. Time the Mac was off is blank.
 
     A slot counts as a wake only if the Mac was up for over a minute of it
     (every night has dozens of 2-second timer wakes; showing them makes a
@@ -2244,18 +2245,15 @@ def timeline(model, a, b, step):
         if not ss:
             return None
         user = sum(s.dur for s in ss if s.user)
-        closed = sum(s.dur for s in ss if s.state in ("AWAKE_CLOSED", "AWAKE_IDLE"))
-        # awake but not in use (e.g. woken by a display's presence sensor) draws
-        # like a dark wake: the Mac was up, nobody was using it
-        dark = sum(s.dur for s in ss if s.state == "DARK" or (
-            s.awake and not s.user and s.state not in ("AWAKE_CLOSED", "AWAKE_IDLE")))
+        unused = sum(s.dur for s in ss if s.awake and not s.user)
+        dark = sum(s.dur for s in ss if s.state == "DARK")
         asleep = sum(s.dur for s in ss if s.state == "ASLEEP")
-        for k, v in enumerate((user, closed, dark)):
+        for k, v in enumerate((user, unused, dark)):
             if v > 60:
                 return k
         if asleep:
             return 3
-        return max(range(3), key=lambda k: (user, closed, dark)[k])
+        return max(range(3), key=lambda k: (user, unused, dark)[k])
 
     starts, picks = [], []
     t = t0
