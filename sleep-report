@@ -38,6 +38,11 @@ NOW = time.time()
 # ----------------------------------------------------------------- formatting
 
 
+def term_width():
+    """Columns to print in: the terminal's, but 100 at most (and if there is no terminal)."""
+    return max(40, min(shutil.get_terminal_size((100, 24)).columns, 100))
+
+
 def fmt_dur(s):
     s = int(round(max(s, 0)))
     if s < 60:
@@ -1620,13 +1625,13 @@ def render_settings_page():
     now = power_source_now()
     heads = [f"{c} (now)" if c == now and len(cols) > 1 else c for c in cols]
     W = 9 if all(len(h) < 9 for h in heads) else max(len(h) for h in heads) + 1
-    wrap = lambda s: textwrap.wrap(s, 92, initial_indent=" " * 6, subsequent_indent=" " * 6)
+    wrap = lambda s: textwrap.wrap(s, term_width(), initial_indent=" " * 6, subsequent_indent=" " * 6)
 
     L = ["Power settings (pmset -g custom)", ""]
     L += textwrap.wrap(
         "These are the settings as they are now. macOS keeps no history of them, so a "
         "report on an earlier session can't tell whether they were different then. "
-        "← marks settings that can wake the Mac or keep it awake.", 94)
+        "← marks settings that can wake the Mac or keep it awake.", term_width())
     L.append("")
     L.append((f"  {'':<22}" + "".join(f"{h:<{W}}" for h in heads)).rstrip())
     keys = [k for k, *_ in SETTINGS if any(k in prof[c] for c in cols)]
@@ -1763,7 +1768,7 @@ def finding(head, body):
     """A warning: head in capitals, but durations (1h27m) as fmt_dur writes them."""
     head = " ".join(w if DUR_RE.fullmatch(w) else w.upper() for w in head.split(" "))
     return ([f"⚠  {head}"] +
-            textwrap.wrap(body, 94, initial_indent="   ", subsequent_indent="   ") + [""])
+            textwrap.wrap(body, term_width(), initial_indent="   ", subsequent_indent="   ") + [""])
 
 
 def device_finding(product, kind, live, times):
@@ -1851,7 +1856,7 @@ def render_blockers():
                 what += f" (for {proc_name(a.for_pid)})"
             rel = f"in {fmt_dur(a.timeout)}" if a.timeout else "—"
             L.append(f"  {proc:<{w}}  {BLOCKER_TYPES[a.atype]:<17}  {fmt_hm(a.held):>6}  {rel}")
-            L += textwrap.wrap(what, 94, initial_indent="      ", subsequent_indent="      ")
+            L += textwrap.wrap(what, term_width(), initial_indent="      ", subsequent_indent="      ")
 
     bits = []
     for a in using:
@@ -1866,7 +1871,7 @@ def render_blockers():
         text = ((", ".join(bits[:-1]) + " and " if bits[1:] else "") + bits[-1] +
                 (": these block" if bits[1:] else ": this blocks") +
                 " sleep only while someone is using the Mac")
-        wrapped = textwrap.wrap(text, 94 - W)
+        wrapped = textwrap.wrap(text, term_width() - W)
         L += ["", f"{'Not counted':<{W}}{wrapped[0]}"] + [" " * W + s for s in wrapped[1:]]
     return "\n".join(L)
 
@@ -1918,7 +1923,7 @@ def side_by_side(a, b):
     """Two tables (lists of lines) next to each other, or one above the other if
     the terminal is too narrow for that."""
     w = max(len(x) for x in a) + 3
-    if w + max(len(x) for x in b) > shutil.get_terminal_size((100, 24)).columns:
+    if w + max(len(x) for x in b) > term_width():
         return a + [""] + b
     return [(x.ljust(w) + y).rstrip() for x, y in itertools.zip_longest(a, b, fillvalue="")]
 
@@ -1991,7 +1996,7 @@ def render_full(model, st, verbose=False):
         if any(p == "coreaudiod" for p, _, _ in rows):
             L += textwrap.wrap("coreaudiod holds these while an app keeps audio output running, "
                                "even when nothing audible plays (e.g. a web page with audio).",
-                               94, initial_indent="   ", subsequent_indent="   ")
+                               term_width(), initial_indent="   ", subsequent_indent="   ")
         L.append("")
 
     if st.closed_awake > 600 or (st.never_slept and st.closed_awake >= st.idle_awake):
@@ -2592,7 +2597,7 @@ def ask_window(model):
 def rule(label=""):
     """A line across the terminal (at most 100 columns, the report's width) that
     marks where a report starts, so it's easy to find after scrolling back."""
-    w = min(shutil.get_terminal_size((100, 24)).columns, 100)
+    w = term_width()
     head = f"── {label} " if label else ""
     return head + "─" * max(w - len(head), 3)
 
