@@ -135,8 +135,8 @@ Session  Tue 12/15 00:31:51 → Tue 12/15 09:25:54  (8h54m)
 Began    sleep command (pid 612)
 Ended    keyboard, mouse or trackpad (device not recorded)
 
-⚠  BACKGROUND TASKS BLOCKED SLEEP 3h28m
-   During 5 dark wakes, these tasks kept the Mac from going back to sleep:
+⚠  LONG DARK WAKES 3h35m
+   5 dark wakes lasted over 5 minutes, kept up by:
      mediaanalysisd  (photos.richcaption)                          1h39m
      Safari  (SafeBrowsing.BrowsingDatabases.Update)               1h18m
      mlhost  (telemetry.daily)                                     1h09m
