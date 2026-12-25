@@ -43,16 +43,11 @@ With no options, `sleep-report` lists recent sleep sessions to pick from:
 % sleep-report
 Sleep sessions >1h since Tue 03/10 00:00:
  # start       end         length asleep wakes note
-10 03/10 00:31 03/10 09:25  8h54m    56%    21 ⚠ 5 long dark wakes, 3h35m (5 processes)
- 9 03/11 01:42 03/11 10:04  8h21m    99%    28 ⚠ battery drain 3.1%/h
- 8 03/12 00:19 03/12 11:26 11h06m    99%    42
- 7 03/12 19:43 03/12 23:01  3h18m     4%    36 ⚠ 4 long dark wakes, 2h54m (2 processes)
- 6 03/13 02:33 03/13 09:10  6h38m     0%     0 ⚠ lid closed, never slept
+ 5 03/10 00:31 03/10 09:25  8h54m    56%    21 ⚠ 5 long dark wakes, 3h35m (5 processes)
+ 4 03/11 01:42 03/11 10:04  8h21m    99%    28 ⚠ battery drain 3.1%/h
+ 3 03/13 02:33 03/13 09:10  6h38m     0%     0 ⚠ lid closed, never slept
    03/13 10:21 ↻ started up · macOS 26.3.1 installed
- 5 03/13 10:36 03/13 14:45  4h09m    99%    12
- 4 03/13 19:39 03/13 22:39  3h00m    71%    13 ⚠ awake 47m lid closed
- 3 03/14 00:41 03/14 08:50  8h08m   100%    25
- 2 03/14 11:42 03/14 22:41 10h58m    99%    46
+ 2 03/13 19:39 03/13 22:39  3h00m    71%    13 ⚠ awake 47m lid closed
  1 03/14 23:16 03/15 08:33  9h17m    90%    34
    + 12 sleeps under 1h, not shown (a)
 
@@ -127,10 +122,10 @@ Scheduled wakes
 </details>
 
 <details>
-<summary>Example report: a USB receiver kept a closed laptop awake (Session #6)</summary>
+<summary>Example report: a USB receiver kept a closed laptop awake (Session #3)</summary>
 
 ```
-── Session 6 ──────────────────────────────────────────────────────────────────────────
+── Session 3 ──────────────────────────────────────────────────────────────────────────
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h38m)
 Began    lid closed — did not sleep
 Ended    lid opened
@@ -183,10 +178,10 @@ Scheduled wakes
 </details>
 
 <details>
-<summary>Example report: a night with heavy background tasks (Session #10)</summary>
+<summary>Example report: a night with heavy background tasks (Session #5)</summary>
 
 ```
-% sleep-report --session 10
+% sleep-report --session 5
 Session  Tue 03/10 00:31:51 → Tue 03/10 09:25:54  (8h54m)
 Began    sleep command (pid 612)
 Ended    keyboard, mouse or trackpad (device not recorded)
