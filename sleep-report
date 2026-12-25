@@ -1481,10 +1481,10 @@ def session_note(st):
         notes.append(f"⚠ battery drain {fmt_rate(st.drain)}")
     if st.long_dark:
         n = len(st.long_dark)
-        apps = list(dict.fromkeys(h.app for h, _ in st.long_holds))
-        names = apps[:3] + ([f"+{len(apps) - 3} more"] if len(apps) > 3 else [])
+        apps = {h.app for h, _ in st.long_holds}
+        by = f"{len(apps)} processes" if len(apps) > 1 else "".join(apps)
         notes.append(f"⚠ {n} long dark wake{'s' if n > 1 else ''}, {fmt_hm(st.long_dark_secs)}" +
-                     (f" ({', '.join(names)})" if names else ""))
+                     (f" ({by})" if by else ""))
     if st.display_cycles > 20:
         notes.append(f"display cycled {st.display_cycles:,}×")
     return ", ".join(notes)
