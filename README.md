@@ -306,10 +306,10 @@ the example).
 % sleep-report --blockers
 ⚠  PRO CONTROLLER (GAME CONTROLLER) IS KEEPING THE MAC AWAKE
    It is sending input right now, which macOS counts as someone using the Mac, so the Mac
-   won't sleep on its own. It also cancelled sleep at 00:28 and 00:29 by sending input just as
-   the display turned off: the display came straight back on and the Mac never slept. A game
-   controller can send input untouched (its sticks never read perfectly still): unplug it
-   before sleeping.
+   won't sleep on its own. It also cancelled sleep at 00:28 and 00:29 by sending input just
+   as the display turned off: the display came straight back on and the Mac never slept. A
+   game controller can send input untouched (its sticks never read perfectly still): unplug
+   it before sleeping.
 
 ⚠  CAFFEINATE CAN KEEP THE MAC AWAKE WITH THE LID CLOSED
    It blocks all sleep, which closing the lid does not override.
