@@ -17,6 +17,7 @@ import collections
 import concurrent.futures
 import datetime as dt
 import gzip
+import itertools
 import json
 import os
 import plistlib
@@ -78,7 +79,7 @@ def fmt_t(ts, secs=False, day=True):
 def fmt_bytes(b):
     if b < 1024 * 1024:
         return f"{b / 1024:.0f} KB"
-    if b < 1024**3:
+    if b < 1000 * 1024**2:  # so it's never wider than 999.9 MB
         return f"{b / 1048576:.1f} MB"
     return f"{b / 1024**3:.2f} GB"
 
@@ -1913,6 +1914,15 @@ def batt_at(model, t):
     return model.pm.battery[i] if i >= 0 else None
 
 
+def side_by_side(a, b):
+    """Two tables (lists of lines) next to each other, or one above the other if
+    the terminal is too narrow for that."""
+    w = max(len(x) for x in a) + 3
+    if w + max(len(x) for x in b) > shutil.get_terminal_size((100, 24)).columns:
+        return a + [""] + b
+    return [(x.ljust(w) + y).rstrip() for x, y in itertools.zip_longest(a, b, fillvalue="")]
+
+
 def render_full(model, st, verbose=False):
     sp = st.span
     L = []
@@ -2124,7 +2134,6 @@ def render_full(model, st, verbose=False):
         L.append("CPU / network: no powerlog data for this span (powerlog keeps only ~1–3 days, with gaps)")
         L.append("")
     else:
-        covtxt = f"powerlog covers {pct(cov, st.dur)} of this span"
         frac_cache = {}
 
         def split(ts, te, v):
@@ -2154,13 +2163,13 @@ def render_full(model, st, verbose=False):
         # A session is all dark-wake time, so the asleep share is always ~100%;
         # only a --last/--since window mixes awake and asleep running time.
         mixed = not sp.is_session
-        L.append(f"CPU time ({covtxt})")
-        L.append(f"  {'process':<30}{'total':>8}" + (f"{'asleep*':>10}" if mixed else ""))
+        w = 24 if mixed else 26  # longest name: the tables are 86 columns wide, 100 with asleep*
+        C = [f"CPU time (powerlog covers {pct(cov, st.dur)})",
+             f"  {'process':<{w + 1}}{'total':>7}" + (f"{'asleep*':>9}" if mixed else "")]
         for n, v in tot.most_common(8):
             if v < 6:
                 break
-            L.append(f"  {cut(n, 29):<30}{fmt_hm(v):>8}" + (f"{pct(c_sl[n], v):>10}" if mixed else ""))
-        L.append("")
+            C.append(f"  {cut(n, w):<{w + 1}}{fmt_hm(v):>7}" + (f"{pct(c_sl[n], v):>9}" if mixed else ""))
         n_in, n_out, n_sl = collections.Counter(), collections.Counter(), collections.Counter()
         for (ts, te, name), (bi, bo) in net.items():
             ai, si = split(ts, te, bi)
@@ -2169,13 +2178,14 @@ def render_full(model, st, verbose=False):
             n_in[n] += ai + si
             n_out[n] += ao + so
             n_sl[n] += si + so
-        L.append("Network (Wi-Fi + wired)")
-        L.append(f"  {'process':<30}{'in':>10}{'out':>10}" + (f"{'asleep*':>10}" if mixed else ""))
+        N = ["Network (Wi-Fi + wired)",
+             f"  {'process':<{w + 1}}{'in':>9}{'out':>9}" + (f"{'asleep*':>9}" if mixed else "")]
         for n, tot_b in (n_in + n_out).most_common(8):
             if tot_b < 100 * 1024:
                 break
-            L.append(f"  {cut(n, 29):<30}{fmt_bytes(n_in[n]):>10}{fmt_bytes(n_out[n]):>10}"
-                     + (f"{pct(n_sl[n], tot_b):>10}" if mixed else ""))
+            N.append(f"  {cut(n, w):<{w + 1}}{fmt_bytes(n_in[n]):>9}{fmt_bytes(n_out[n]):>9}"
+                     + (f"{pct(n_sl[n], tot_b):>9}" if mixed else ""))
+        L += side_by_side(C, N)
         if mixed:
             L.append("  * share used while asleep (sleep + dark wakes); approximate, since")
             L.append("    powerlog buckets are ~30 min while the Mac sleeps")
