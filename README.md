@@ -41,18 +41,20 @@ With no options, `sleep-report` lists recent sleep sessions to pick from:
 
 ```
 % sleep-report
-Sleep sessions >1h since Wed 03/11 00:00:
- #  start        end          length  asleep  wakes  note
- 8  03/11 01:42  03/11 10:04   8h21m     99%     28  ⚠ battery drain 3.1%/h
- 7  03/12 00:19  03/12 11:26  11h06m     99%     42
- 6  03/12 19:43  03/12 23:01   3h18m      4%     36  ⚠ 4 long dark wakes
- 5  03/13 02:33  03/13 09:10   6h38m      0%      0  ⚠ lid closed, never slept
-    03/13 10:21  ↻ started up · macOS 26.3.1 installed
- 4  03/13 10:36  03/13 14:45   4h09m     99%     12
- 3  03/13 19:39  03/13 22:39   3h00m     71%     13  ⚠ awake 47m lid closed
- 2  03/14 00:41  03/14 08:50   8h08m    100%     25
- 1  03/14 11:42  03/14 22:41  10h58m     99%     46
-    + 12 sleeps under 1h, not shown (a)
+Sleep sessions >1h since Tue 03/10 00:00:
+ # start       end         length asleep wakes note
+10 03/10 00:31 03/10 09:25  8h54m    56%    21 ⚠ 5 long dark wakes, 3h35m (5 processes)
+ 9 03/11 01:42 03/11 10:04  8h21m    99%    28 ⚠ battery drain 3.1%/h
+ 8 03/12 00:19 03/12 11:26 11h06m    99%    42
+ 7 03/12 19:43 03/12 23:01  3h18m     4%    36 ⚠ 4 long dark wakes, 2h54m (2 processes)
+ 6 03/13 02:33 03/13 09:10  6h38m     0%     0 ⚠ lid closed, never slept
+   03/13 10:21 ↻ started up · macOS 26.3.1 installed
+ 5 03/13 10:36 03/13 14:45  4h09m    99%    12
+ 4 03/13 19:39 03/13 22:39  3h00m    71%    13 ⚠ awake 47m lid closed
+ 3 03/14 00:41 03/14 08:50  8h08m   100%    25
+ 2 03/14 11:42 03/14 22:41 10h58m    99%    46
+ 1 03/14 23:16 03/15 08:33  9h17m    90%    34
+   + 12 sleeps under 1h, not shown (a)
 
 Report: session # · range 1-3 · list 2,4 · all · w time window
 Other:  b sleep blockers now · s power settings · a show short sleeps
@@ -60,10 +62,75 @@ Choice [Enter = 1]:
 ```
 
 <details>
-<summary>Example report: a USB receiver kept a closed laptop awake (Session #5)</summary>
+<summary>Example report: a normal night (Session #1)</summary>
 
 ```
-── Session 5 ───────────────────────────────────────────────────────────────────────────────────────
+── Session 1 ──────────────────────────────────────────────────────────────────────────
+Session  Sat 03/14 23:16:30 → Sun 03/15 08:33:01  (9h17m)
+Began    sleep command (pid 614)
+Ended    lid opened
+
+Time     asleep 8h22m (90%) · dark wakes 53m (10%) · awake 1m23s (0%)
+Battery  on AC at 100%, then battery from 07:25: 100% → 99% over 1h08m · 0.9%/h
+
+Timeline     23    00    01    02    03    04    05    06    07    08
+  in use     ██                                                       ███
+  full wake                                                    ▌
+  dark wake    ▐      ▌   ▐██  ▐      ▐█▌     ▐           ▐
+  asleep       ▌██████▐███▌  ██▌██████▌ ▐█████▌███████████▌████▐██████
+
+Long dark wakes (> 5 min): 2, 34m in total
+    01:17     19m  kept up by corespotlight (whole time)
+    03:18     15m  kept up by mediaanalysisd (14m)
+
+Wakes    34 dark wakes, 53m in total
+  cause                                          n    time  requested by (top)
+  Power Nap maintenance                         17     44m  imageplaygroundd, powerd
+  scheduled timer                               16      9m  intelligenceflow, biome
+  USB plugged in or unplugged                    1      6s  — (hardware)
+  1 brief full wake, not used (1m23s in total)
+      1×  HID input from "Dell Presence Sensor U3224KZ"
+
+Background work during dark wakes (from power assertions)
+  task                                                           runs   awake
+  corespotlight.knowledge.journals                                  1     19m
+  mediaanalysisd.photos.full                                        1     14m
+  biomesyncd.periodic-sync                                          7      7m
+  apsd-waitingformessages-push.apple.com                           63      7m
+  messages.message-processing.Spotlight.Slow.Phase-2                4      4m
+  AddressBook.ScheduledSync                                         9      4m
+  proactive.PersonalizationPortrait.DailyMetricsLogging             1      1m
+  siri.bg_system_task.daily-speech-maintenance-ranking              1     46s
+
+CPU time (powerlog covers 98%)         Network (Wi-Fi + wired)
+  process                      total     process                           in      out
+  corespotlightd                 14m     Firefox                      15.9 MB  26.2 MB
+  mediaanalysisd                  9m     security.syspolicy           11.4 MB   5.6 MB
+  Firefox                         3m     geod                         10.5 MB   3.5 MB
+  photolibraryd                   2m     datausage.dns.multicast       3.9 MB   1.1 MB
+  kernel_task                     2m     Google Drive                  1.4 MB   1.2 MB
+  airportd                       53s     homed                         1.9 MB    92 KB
+  speechmaintenanced             45s     Dropbox                       607 KB   1.0 MB
+  contactsd                      28s     apsd                          178 KB   111 KB
+
+Scheduled wakes
+  fired in span:    11× intelligenceflow.toolbox.update.fastpass
+                     9× imageplaygroundd.defaultEventConsumer
+                     5× powerd (CSPNEvaluation)
+                     5× biome.prune-expired-events.B
+                     2× acmd.alarm
+                     1× notificationcenter.dnd
+  upcoming:       Sun 03/15 16:55  wake — osanalytics.hardhighengagementtimer
+                  Sun 03/15 20:23  wake — calaccessd.travelEngine.periodicRefreshTimer
+```
+
+</details>
+
+<details>
+<summary>Example report: a USB receiver kept a closed laptop awake (Session #6)</summary>
+
+```
+── Session 6 ──────────────────────────────────────────────────────────────────────────
 Session  Fri 03/13 02:33:16 → Fri 03/13 09:10:58  (6h38m)
 Began    lid closed — did not sleep
 Ended    lid opened
@@ -96,53 +163,35 @@ Kept awake by (sleep blockers while awake with the lid closed)
     coreaudiod: audio → USB Speakers
     ... 7 more
 
-CPU time (powerlog covers 100% of this span)
-  process                          total
-  Firefox                          2h57m
-  WindowServer                     1h33m
-  kernel_task                        44m
-  AmbientDisplayAgent                37m
-  UTM                                33m
-  airportd                           28m
-  notificationcenterui.agent         26m
-  iTerm                              17m
-
-Network (Wi-Fi + wired)
-  process                               in       out
-  Firefox                         118.9 MB  410.6 MB
-  Claude                           28.8 MB  109.1 MB
-  FeatureAccessAgent               52.8 MB   72.0 MB
-  datausage.dns.multicast          18.3 MB    4.2 MB
-  netbiosd                          7.8 MB    3.8 MB
-  Dropbox                           3.2 MB    7.5 MB
-  rapportd                          202 KB    3.3 MB
-  usbmuxd                           1.6 MB    1.7 MB
+CPU time (powerlog covers 100%)        Network (Wi-Fi + wired)
+  process                      total     process                           in      out
+  Firefox                      2h57m     Firefox                     118.9 MB 410.6 MB
+  WindowServer                 1h33m     Claude                       28.8 MB 109.1 MB
+  kernel_task                    44m     FeatureAccessAgent           52.8 MB  72.0 MB
+  AmbientDisplayAgent            37m     datausage.dns.multicast      18.3 MB   4.2 MB
+  UTM                            33m     netbiosd                      7.8 MB   3.8 MB
+  airportd                       28m     Dropbox                       3.2 MB   7.5 MB
+  notificationcenterui.agent     26m     rapportd                      202 KB   3.3 MB
+  iTerm                          17m     usbmuxd                       1.6 MB   1.7 MB
 
 Scheduled wakes
   fired in span:  none
-  upcoming:       Sun 03/15 06:36  wake — calaccessd.travelEngine.periodicRefreshTimer
-                  Sun 03/15 11:42  wake — acmd.alarm
+  upcoming:       Sun 03/15 16:55  wake — osanalytics.hardhighengagementtimer
+                  Sun 03/15 20:23  wake — calaccessd.travelEngine.periodicRefreshTimer
 ```
 
 </details>
 
 <details>
-<summary>Example report: a night with heavy background tasks</summary>
+<summary>Example report: a night with heavy background tasks (Session #10)</summary>
 
 ```
-% sleep-report --nights 1
-Session  Tue 12/15 00:31:51 → Tue 12/15 09:25:54  (8h54m)
+% sleep-report --session 10
+Session  Tue 03/10 00:31:51 → Tue 03/10 09:25:54  (8h54m)
 Began    sleep command (pid 612)
 Ended    keyboard, mouse or trackpad (device not recorded)
 
-⚠  LONG DARK WAKES 3h35m
-   5 dark wakes lasted over 5 minutes, kept up by:
-     mediaanalysisd  (photos.richcaption)                          1h39m
-     Safari  (SafeBrowsing.BrowsingDatabases.Update)               1h18m
-     mlhost  (telemetry.daily)                                     1h09m
-     corespotlight  (knowledge)                                    1h00m
-
-Time     asleep 5h00m (56%) · dark wakes 3h53m (44%) · awake 1m10s (0%)
+Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
 Battery  on AC (100%)
 
 Timeline     00    01    02    03    04    05    06    07    08    09
@@ -150,18 +199,18 @@ Timeline     00    01    02    03    04    05    06    07    08    09
   dark wake         █  ▐   █     ▌      ███████   ▐██████ ▌ ███████▌▐▌
   asleep        ▐███ ██▌███ █████▐██████       ███▌      █▐█       ▐▌
 
-Wakes    21 dark wakes, 3h53m in total
-  cause                                          n    time  requested by (top)
-  Power Nap maintenance                         17   1h41m  imageplaygroundd.defaultEventConsumer, acmd.alarm
-  scheduled timer                                4   2h12m  intelligenceflow.toolbox.update.fastpass
-  ⚠ long dark wakes (> 5 min)
+Long dark wakes (> 5 min): 5, 3h35m in total
+  ⚠  3 WAKES OVER 20 MINUTES
     01:13      5m  kept up by XProtect (3m)
     04:30   1h09m  kept up by mlhost (whole time), mediaanalysisd (1h03m)
     06:17   1h02m  kept up by corespotlight (1h00m), mediaanalysisd (36m)
     07:51   1h11m  kept up by Safari (whole time)
     09:18      8m  kept up by Safari (whole time)
-  1 brief full wake, not used (1m10s in total)
-      1×  HID input from "Dell Presence Sensor U3224KZ"
+
+Wakes    21 dark wakes, 3h53m in total
+  cause                                          n    time  requested by (top)
+  Power Nap maintenance                         17   1h41m  imageplaygroundd, acmd
+  scheduled timer                                4   2h12m  intelligenceflow
 
 Background work during dark wakes (from power assertions)
   task                                                           runs   awake
@@ -174,27 +223,16 @@ Background work during dark wakes (from power assertions)
   biomesyncd.periodic-sync                                          8      8m
   apsd-waitingformessages-push.apple.com                           63      7m
 
-CPU time (powerlog covers 100% of this span)
-  process                          total
-  corespotlightd                     45m
-  spotlightknowledged                43m
-  mediaanalysisd                     39m
-  Claude Duet                        22m
-  tgondeviceinferenceproviders…      19m
-  Firefox                            17m
-  kernel_task                        15m
-  photolibraryd                       7m
-
-Network (Wi-Fi + wired)
-  process                               in       out
-  mobileactivationd               338.4 MB   16.1 MB
-  Firefox                          42.8 MB   49.6 MB
-  Claude Duet                       6.8 MB    4.5 MB
-  Dropbox                           2.1 MB    5.6 MB
-  datausage.dns.multicast           3.3 MB    592 KB
-  GoogleUpdater                     2.9 MB    119 KB
-  Google Drive                      1.2 MB    982 KB
-  homed                             1.2 MB     52 KB
+CPU time (powerlog covers 100%)        Network (Wi-Fi + wired)
+  process                      total     process                           in      out
+  corespotlightd                 45m     mobileactivationd           338.4 MB  16.1 MB
+  spotlightknowledged            43m     Firefox                      42.8 MB  49.6 MB
+  mediaanalysisd                 39m     Claude Duet                   6.8 MB   4.5 MB
+  Claude Duet                    22m     Dropbox                       2.1 MB   5.6 MB
+  tgondeviceinferenceprovid…     19m     datausage.dns.multicast       3.3 MB   592 KB
+  Firefox                        17m     GoogleUpdater                 2.9 MB   119 KB
+  kernel_task                    15m     Google Drive                  1.2 MB   982 KB
+  photolibraryd                   7m     homed                         1.2 MB    52 KB
 
 Scheduled wakes
   fired in span:    11× imageplaygroundd.defaultEventConsumer
@@ -203,8 +241,8 @@ Scheduled wakes
                      2× powerd (CSPNEvaluation)
                      1× calaccessd.travelEngine.periodicRefreshTimer
                      1× notificationcenter.dnd
-  upcoming:       Tue 12/15 17:39  wake — calaccessd.travelEngine.periodicRefreshTimer
-                  Tue 12/15 18:51  wake — osanalytics.hardhighengagementtimer
+  upcoming:       Sun 03/15 16:55  wake — osanalytics.hardhighengagementtimer
+                  Sun 03/15 20:23  wake — calaccessd.travelEngine.periodicRefreshTimer
 ```
 
 </details>
@@ -252,7 +290,7 @@ Restarts are listed among the sessions, with the macOS update or kernel panic
 behind them, when known:
 
 ```
-    12/16 09:36  ↻ started up · macOS 27.3 installed
+   12/16 09:36 ↻ started up · macOS 27.3 installed
 ```
 
 ## Sleep blockers right now
