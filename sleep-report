@@ -696,6 +696,8 @@ def wake_cause(reason):
         return "keyboard/trackpad"
     if re.search(r"\bUSB\d*_wake", r):
         return "USB device"
+    if re.search(r"\bUSB\d*_plug", r):  # logged for unplugging too
+        return "USB plugged in or unplugged"
     m = re.search(r"(ATC\d)\S*\s+pci([0-9a-f]{4}),([0-9a-f]{4})", r)
     if m:
         v = PCI_VENDORS.get(m.group(2), "PCI")
