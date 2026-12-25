@@ -2395,21 +2395,21 @@ def render_list(model, sessions, short=False):
     shown = [st for st in stats if short or st.dur > SHORT_SESSION]
     L = [f"Sleep sessions{'' if short else f' >{SHORT_SESSION // 3600}h'} "
          f"since {fmt_t(model.pm.first)}:",
-         f"{'#':>2}  {'start':<13}{'end':<12}{'length':>7}{'asleep':>8}{'wakes':>7}  note"]
+         f"{'#':>2} {'start':<12}{'end':<11}{'length':>7}{'asleep':>7}{'wakes':>6} note"]
     rows, lines = [], []
     for i, st in enumerate(shown, 1):
         sp = st.span
         rows.append((i, sp, st))
         end = "now" if sp.ended == "ongoing" else lt(sp.end).strftime("%m/%d %H:%M")
-        lines.append((sp.start, f"{i:>2}  {lt(sp.start).strftime('%m/%d %H:%M'):<13}{end:<12}"
-                      f"{fmt_hm(st.dur):>7}{pct(st.asleep, st.dur):>8}{len(st.darkwakes):>7}  "
+        lines.append((sp.start, f"{i:>2} {lt(sp.start).strftime('%m/%d %H:%M'):<12}{end:<11}"
+                      f"{fmt_hm(st.dur):>7}{pct(st.asleep, st.dur):>7}{len(st.darkwakes):>6} "
                       f"{session_note(st)}".rstrip()))
     # restarts, in time order among the sessions
     for down, up in model.restarts:
         bits = [restart_note(down, up)]
         if down is not None and up - down >= 600:
             bits.append(f"off {fmt_dur(up - down)}")
-        lines.append((up, f"    {lt(up).strftime('%m/%d %H:%M'):<13}↻ started up" +
+        lines.append((up, f"   {lt(up).strftime('%m/%d %H:%M'):<12}↻ started up" +
                       "".join(f" · {b}" for b in bits if b)))
     lines.sort()
     return "\n".join(L + [x for _, x in lines]), rows, len(stats) - len(shown)
@@ -2621,7 +2621,7 @@ def start_screen(model, sessions, verbose, short=False):
             print(listing)
             # a footnote row for the short sleeps the list leaves out
             if hidden:
-                print(f"    + {hidden} sleep{'s' if hidden > 1 else ''} under 1h, not shown (a)")
+                print(f"   + {hidden} sleep{'s' if hidden > 1 else ''} under 1h, not shown (a)")
             for line in input_warnings(model):
                 print(line)
             print()
