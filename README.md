@@ -56,7 +56,7 @@ Other:  b sleep blockers now · s power settings · a show short sleeps
 Choice [Enter = 1]:
 ```
 
-<details>
+<details open>
 <summary>Example report: a normal night (Session #1)</summary>
 
 ```
