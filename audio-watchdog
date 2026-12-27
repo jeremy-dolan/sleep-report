@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""audio-watchdog: sleep the Mac when only an app's audio output keeps it awake.
+
+macOS won't idle-sleep while an app has audio output running, even if nothing
+audible plays (e.g. a forgotten web page). Run every few minutes by launchd,
+this puts the Mac to sleep once the display has been off for a while and audio
+is the only thing blocking sleep. It does nothing if anything else blocks sleep
+(a backup, `caffeinate`, a download) or if an app is using a microphone.
+"""
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+import time
+
+LABEL = "net.jeremydolan.sleep-report.audio-watchdog"
+PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{LABEL}.plist")
+STATE = os.path.expanduser("~/Library/Caches/sleep-report/audio-watchdog.json")
+LOG = os.path.expanduser("~/Library/Logs/audio-watchdog.log")
+EVERY = 300  # seconds between checks
+GAP = 3 * EVERY  # checks further apart than this: the Mac slept or was off in between
+
+ENTRY_RE = re.compile(r'\s+pid (\d+)\((.*?)\): \[\S+\] \S+ (\w+) named: "(.*)"\s*$')
+
+
+def read_blockers(text):
+    """(in_use, audio, others) from `pmset -g assertions`: whether the display is on
+    or someone is using the Mac, the pids with audio output running, and everything
+    else that is a reason not to sleep."""
+    entries, listing = [], False
+    for line in text.splitlines():
+        if line.startswith("Listed by owning process"):
+            listing = True
+        elif line.startswith("Kernel Assertions"):  # device power, not sleep blockers
+            break
+        elif listing:
+            m = ENTRY_RE.match(line)
+            if m:
+                entries.append([*m.groups(), ""])
+            elif entries:
+                entries[-1][4] += line + "\n"
+    if not listing:
+        raise ValueError("can't read `pmset -g assertions`")
+    in_use, audio, others = False, [], []
+    for pid, proc, atype, name, details in entries:
+        if atype == "UserIsActive" or (proc == "powerd" and "display is on" in name):
+            in_use = True
+        elif (proc == "coreaudiod" and atype == "PreventUserIdleSystemSleep"
+              and "audio-in" not in details):
+            m = re.search(r"Created for PID: (\d+)", details)
+            audio.append(int(m.group(1)) if m else int(pid))
+        else:
+            others.append(f"{proc} ({atype})")
+    return in_use, audio, others
+
+
+def decide(state, now, in_use, audio, others, minutes):
+    """(new state, sleep?, why). The state is when the display was first seen off,
+    and when it was last checked."""
+    if in_use:
+        return {}, False, "the display is on, or the Mac was used in the last few minutes"
+    since = state.get("since", now)
+    if not 0 <= now - state.get("checked", now) <= GAP:
+        since = now
+    new = {"since": since, "checked": now}
+    off = f"display off for {(now - since) / 60:.0f}m"
+    if not audio:
+        return new, False, f"{off}; no audio is blocking sleep"
+    if others:
+        return new, False, f"{off}; also blocking sleep: {', '.join(sorted(set(others)))}"
+    if now - since < minutes * 60:
+        return new, False, f"{off}; audio is the only blocker, waiting for {minutes}m"
+    return new, True, f"{off}; audio is the only blocker"
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+
+
+def input_idle():
+    """Seconds since the last keyboard, mouse or other input."""
+    m = re.search(r'"HIDIdleTime" = (\d+)', run("/usr/sbin/ioreg", "-c", "IOHIDSystem", "-r", "-d1"))
+    if not m:
+        raise ValueError("can't read the input idle time")
+    return int(m.group(1)) / 1e9
+
+
+def app(pid):
+    p = subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+    return os.path.basename(p.stdout.strip()) or f"pid {pid}"
+
+
+def check(minutes, dry_run):
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    blockers = read_blockers(run("/usr/bin/pmset", "-g", "assertions"))
+    state, sleep, why = decide(state, time.time(), *blockers, minutes)
+    # a second check on "nobody is here", independent of how pmset words things
+    if sleep and input_idle() < minutes * 60:
+        sleep, why = False, why + ", but there was input recently"
+    if dry_run:
+        print(f"{'would sleep' if sleep else 'would not sleep'}: {why}")
+        return
+    if sleep:
+        state = {}
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(state, f)
+    if sleep:
+        apps = ", ".join(sorted({app(p) for p in blockers[1]}))
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} sleeping: {why} ({apps})", flush=True)
+        run("/usr/bin/pmset", "sleepnow")
+
+
+def uninstall():
+    subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
+    if os.path.exists(PLIST):
+        os.remove(PLIST)
+
+
+def install(minutes):
+    uninstall()
+    os.makedirs(os.path.dirname(PLIST), exist_ok=True)
+    with open(PLIST, "wb") as f:
+        plistlib.dump({"Label": LABEL, "ProcessType": "Background", "StartInterval": EVERY,
+                       "ProgramArguments": [os.path.realpath(__file__), "--minutes", str(minutes)],
+                       "StandardOutPath": LOG, "StandardErrorPath": LOG}, f)
+    run("/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", PLIST)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--minutes", type=int, default=30,
+                    help="how long the display must be off first (default: 30)")
+    ap.add_argument("--dry-run", action="store_true", help="say what it would do now, and exit")
+    ap.add_argument("--install", action="store_true", help="run it every 5 minutes from now on")
+    ap.add_argument("--uninstall", action="store_true", help="stop running it")
+    a = ap.parse_args()
+    if a.minutes < 1:
+        ap.error("--minutes must be at least 1")
+    if a.install:
+        install(a.minutes)
+        print(f"installed {PLIST}\nlog: {LOG}")
+    elif a.uninstall:
+        uninstall()
+        print("uninstalled")
+    else:
+        check(a.minutes, a.dry_run)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        sys.exit(f"audio-watchdog: {e}")

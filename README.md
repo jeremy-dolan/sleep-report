@@ -321,6 +321,24 @@ Not counted  recent input from "Matias Wired Keyboard" and the display being on:
              sleep only while someone is using the Mac
 ```
 
+## Audio watchdog
+
+An app that leaves audio output running, such as a forgotten web page, keeps
+the Mac awake for as long as it's open. `audio-watchdog` puts the Mac to sleep
+when the display has been off for 30 minutes and audio is the only thing
+blocking sleep. It holds off if anything else blocks sleep (a backup,
+`caffeinate`) or an app is using a microphone. It can't tell silence from
+music, so it also stops music left playing with the display off.
+
+```
+audio-watchdog --install     # check every 5 minutes from now on (a launchd agent)
+audio-watchdog --dry-run     # what it would do right now, and why
+audio-watchdog --uninstall
+```
+
+`--minutes N` changes the wait. Each sleep it causes is logged, with the app, in
+`~/Library/Logs/audio-watchdog.log`.
+
 ## Settings
 
 `--settings` (or `s` in the menu) lists the power settings, with what each
