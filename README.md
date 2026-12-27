@@ -249,20 +249,19 @@ Besides dark wakes and background tasks, `sleep-report` will flag:
 - **Awake with the display off.** The display turned off and nobody used the
   Mac, but it didn't sleep. Ten minutes or more of this counts as not in use,
   so it starts a session of its own, and the report lists the power assertions
-  that blocked idle sleep meanwhile:
+  that blocked idle sleep meanwhile. For audio, it names the app when macOS's
+  powerlog still covers that time (a few days):
 
   ```
-  Session  Tue 12/15 17:36:19 → Tue 12/15 21:36:51  (4h01m)
-  Began    display off — did not sleep
-  Ended    display turned on by Matias Wired Keyboard (keyboard)
-
-  ⚠  DISPLAY OFF BUT NEVER SLEPT
+  Session  Mon 12/21 15:59:07 → Mon 12/21 22:14:16  (6h15m)
+  ...
+  ⚠  AWAKE 6h15m WITH THE DISPLAY OFF
      The display was off, but the Mac stayed awake. Blocking idle sleep:
-       coreaudiod             audio stream                           4h01m
-       coreaudiod             audio → U3224KB/A                      4h01m
-       AddressBookSourceSync  Address Book Source Sync                  2m
-     coreaudiod holds these while an app keeps audio output running, even when
-     nothing audible plays (e.g. a web page with audio).
+       coreaudiod             audio → U3224KB/A (for Firefox)        6h15m
+       coreaudiod             audio stream                           6h15m
+     ...
+     coreaudiod holds these while an app (here, Firefox) keeps audio output
+     running, even when nothing audible plays (e.g. a web page with audio).
   ```
 
 - **Woke within a minute of sleeping.** A full wake within 60 seconds of

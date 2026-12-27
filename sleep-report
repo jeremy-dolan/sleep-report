@@ -6,7 +6,8 @@ Reads (no root needed):
   powerd's ASL store  sleep/wake/dark-wake events, wake requests, assertions (~14 days;
                       the data behind `pmset -g log`, which is the fallback)
   unified log         powerd lid open/close state (to catch "lid closed, never slept")
-  powerlog database   per-process CPU and network (coverage is patchy: ~1-3 days)
+  powerlog database   per-process CPU and network, and which app kept audio running
+                      (coverage is patchy: ~1-3 days)
   pmset -g custom / sched   settings and scheduled wakes (current values, no history)
   pmset -g assertions       what is blocking sleep right now
 """
@@ -29,7 +30,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 CACHE = os.path.expanduser("~/Library/Caches/sleep-report")
 POWERLOG_DIR = "/private/var/db/powerlog/Library/BatteryLife"
@@ -127,6 +128,7 @@ class Assertion:
     atype: str
     name: str
     held: int  # seconds, as reported on this line
+    aid: int = None  # low 16 bits of its ID (see audio_apps); None from `pmset -g log`
 
 
 @dataclass
@@ -245,12 +247,13 @@ ASL_DIR = "/var/log/powermanagement"
 ASL_REQS = 16  # wake requests per entry (WakeAppName0, 1, ...); seen up to 6
 ASL_KEYS = (["com.apple.iokit.domain", "Message", "batterypercentage", "powersource",
              "Process", "ProcessName", "Action", "AssertType", "AssertName", "AssertAge",
-             "WakeRequestChosen"]
+             "AssertId", "WakeRequestChosen"]
             + [f"Wake{k}{i}" for i in range(ASL_REQS)
                for k in ("AppName", "Type", "Time", "ClientInfo")])
 # one entry per record: fields split by \x1f, records ended by \x1e (syslog's default
 # "safe" encoding leaves both alone, and turns newlines inside values into "\n\t")
 ASL_FMT = "$((Time)(sec))" + "".join(f"\x1f$({k})" for k in ASL_KEYS) + "\x1e"
+ASL_CACHE = 2  # version of the cached days: raise it when what is parsed changes
 ASL_DOMAINS = {"ClientWakeRequests": "Wake Requests"}  # else the same name as pmset's
 AGE_RE = re.compile(r"^(\d+):(\d\d):(\d\d)")
 
@@ -288,8 +291,10 @@ def asl_read(path):
             a = AGE_RE.match(v["AssertAge"])
             if a and v["Process"].isdigit() and v["Action"] and v["AssertType"]:
                 held = int(a.group(1)) * 3600 + int(a.group(2)) * 60 + int(a.group(3))
+                aid = re.match(r"0x[0-9a-f]+$", v["AssertId"])
                 asrt = Assertion(t, int(v["Process"]), v["ProcessName"], v["Action"],
-                                 v["AssertType"], v["AssertName"], held)
+                                 v["AssertType"], v["AssertName"], held,
+                                 int(aid.group(), 16) & 0xFFFF if aid else None)
             else:
                 asrt = False  # not a per-process line (e.g. "Summary-"): msg isn't pmset's
         elif dom == "Wake Requests":
@@ -306,7 +311,7 @@ def _pm_to_json(pm):
     return {"first": pm.first, "last": pm.last,
             "trans": [[x.t, x.state, x.kind, x.reason, x.depth] for x in pm.trans],
             "requests": pm.requests,
-            "asserts": [[a.t, a.pid, a.proc, a.action, a.atype, a.name, a.held]
+            "asserts": [[a.t, a.pid, a.proc, a.action, a.atype, a.name, a.held, a.aid]
                         for a in pm.asserts],
             "display": pm.display, "battery": pm.battery, "lid": pm.lid,
             "starts": pm.starts}
@@ -323,7 +328,7 @@ def asl_day(path, day, today):
     """One day's PM, from the cache when the file hasn't changed since it was parsed.
     Today's file is still growing, so it is read every time and never cached."""
     st = os.stat(path)
-    key = [st.st_size, st.st_mtime]
+    key = [st.st_size, st.st_mtime, ASL_CACHE]
     cpath = os.path.join(CACHE, f"asl-{day}.json")
     if day < today:
         try:
@@ -956,6 +961,47 @@ def powerlog_query(t0, t1):
             pass
         con.close()
     return cpu, net, cover
+
+
+def audio_apps(asserts):
+    """{(name, aid, t): app} for each of these coreaudiod assertions whose app is
+    known. coreaudiod blocks sleep on behalf of whichever app has audio running;
+    powerd's log doesn't say which, but the powerlog does. An assertion is the same
+    one in both if the name and the low 16 bits of the ID match, and the powerlog saw
+    it start during the time it was held (IDs are reused)."""
+    want = collections.defaultdict(list)
+    for a in asserts:
+        if a.aid is not None:
+            want[a.name, a.aid].append(a)
+    if not want:
+        return {}
+    seen, procs = [], collections.defaultdict(list)
+    for f in powerlog_dbs():
+        try:
+            con = sqlite3.connect(f"file:{f}?immutable=1", uri=True)
+            # the offset (ms) goes from when the row was written to when the assertion started
+            seen += con.execute(
+                "select timestamp + coalesce(timestampActionOffset, 0) / 1000.0, AssertName, "
+                "GlobalUniqueID & 65535, AssertionOnBehalfOfPID "
+                "from PLPowerAssertionAgent_EventForward_Assertion "
+                "where AssertName like 'com.apple.audio.%' and AssertionOnBehalfOfPID > 0").fetchall()
+            for t, pid, name, bundle in con.execute(
+                    "select timestamp, PID, ProcessName, BundleID "
+                    "from PLProcessMonitorAgent_EventForward_ProcessID"):
+                procs[pid].append((t, name, bundle))
+            con.close()
+        except sqlite3.Error:
+            continue
+    out = {}
+    for t, name, aid, pid in seen:
+        for a in want.get((name, aid), ()):
+            # a process is recorded at some point in its life: with a reused pid, take the nearest
+            if a.t - a.held - 5 <= t <= a.t + 5 and procs[pid]:
+                _, proc, bundle = min(procs[pid], key=lambda r: abs(r[0] - t))
+                app = bundle_names().get((bundle or "").lower()) or proc
+                if app:
+                    out[name, aid, a.t] = app
+    return out
 
 
 def powerlog_ranges(gap=7200):
@@ -1882,21 +1928,20 @@ IDLE_BLOCKERS = {"PreventUserIdleSystemSleep", "NoIdleSleepAssertion", "PreventS
 
 
 def idle_holders(model, spans):
-    """[(process, what, seconds)]: power assertions that block idle sleep, by how
-    long each was held during the given spans, longest first. One created but never
-    released counts only if it is still held now: the log can miss a release, and a
-    restart drops them all without one."""
+    """[(process, what, app, seconds)]: power assertions that block idle sleep, by how
+    long each was held during the given spans, longest first. app is who coreaudiod
+    held it for, or None. One created but never released counts only if it is still
+    held now: the log can miss a release, and a restart drops them all without one."""
     if not spans:
         return []
     boot = max((u for _, u in model.restarts), default=0)
     live = {(a.pid, a.atype, a.name) for a in load_assertions()} if spans[-1][1] > boot else set()
-    opened, held = {}, collections.defaultdict(list)
+    opened, found = {}, []
 
     def add(x, t0, t1):
-        for a, b in spans:
-            o0, o1 = max(t0, a), min(t1, b)
-            if o1 > o0:
-                held[x.proc, norm_name(x)].append((o0, o1))
+        over = [(max(t0, a), min(t1, b)) for a, b in spans if min(t1, b) > max(t0, a)]
+        if over:
+            found.append((x, over))
 
     for x in model.pm.asserts:
         if x.atype not in IDLE_BLOCKERS or x.proc == "powerd":
@@ -1909,8 +1954,19 @@ def idle_holders(model, spans):
             add(x, x.t - x.held, x.t)
     for k, x in opened.items():
         if x.t >= boot and k in live:
-            add(x, x.t, NOW)
-    return sorted(((p, w, union_secs(v)) for (p, w), v in held.items()), key=lambda r: -r[2])
+            add(replace(x, t=NOW, held=NOW - x.t), x.t, NOW)
+    apps = audio_apps([x for x, _ in found if x.proc == "coreaudiod"])
+    held = collections.defaultdict(list)
+    for x, over in found:
+        held[x.proc, norm_name(x), apps.get((x.name, x.aid, x.t))] += over
+    rows = sorted(((*k, union_secs(v)) for k, v in held.items()), key=lambda r: (-r[3], r[2] is None))
+    # an app can hold several under one name, not all of them in the powerlog: leave out
+    # an unnamed row that says nothing more than a named one
+    named = {}
+    for p, w, app, secs in rows:
+        if app:
+            named.setdefault((p, w), secs)
+    return [r for r in rows if r[2] or r[3] > named.get(r[:2], -1)]
 
 
 def batt_at(model, t):
@@ -1982,7 +2038,7 @@ def render_full(model, st, verbose=False):
     if st.idle_awake >= IDLE_MIN:
         segs = [s for s in model.segs_in(sp.start, sp.end) if s.state == "AWAKE_IDLE"]
         rows = [r for r in idle_holders(model, [(s.start, s.end) for s in segs])
-                if r[2] >= 60][:6]
+                if r[3] >= 60][:6]
         head = ("display off but never slept" if st.never_slept and st.idle_awake > st.closed_awake
                 else f"awake {fmt_dur(st.idle_awake)} with the display off")
         body = ("The display was off, but the Mac stayed awake. " +
@@ -1990,11 +2046,15 @@ def render_full(model, st, verbose=False):
                  "No power assertion in the log covers that time: check the sleep timer "
                  "(--settings)."))
         L += finding(head, body)[:-1]
-        w = min(max((len(p) for p, _, _ in rows), default=0), 24)
-        for proc, what, secs in rows:
+        w = min(max((len(r[0]) for r in rows), default=0), 24)
+        for proc, what, app, secs in rows:
+            if app:
+                what += f" (for {app})"
             L.append(f"     {cut(proc, w):<{w}}  {cut(what, 80 - w):<{80 - w}}{fmt_hm(secs):>7}")
-        if any(p == "coreaudiod" for p, _, _ in rows):
-            L += textwrap.wrap("coreaudiod holds these while an app keeps audio output running, "
+        if any(r[0] == "coreaudiod" for r in rows):
+            apps = list(dict.fromkeys(r[2] for r in rows if r[2]))
+            who = f"an app (here, {', '.join(apps)})" if apps else "an app"
+            L += textwrap.wrap(f"coreaudiod holds these while {who} keeps audio output running, "
                                "even when nothing audible plays (e.g. a web page with audio).",
                                term_width(), initial_indent="   ", subsequent_indent="   ")
         L.append("")
@@ -2531,9 +2591,10 @@ SOURCES = """Where sleep-report's data comes from (no root needed):
                          (pruned every run: lid days >14 old, parsed ASL days and
                          powerlog copies once macOS deletes the original file).
   powerlog database      /private/var/db/powerlog/.../CurrentPowerlog.PLSQL + Archives:
-                         per-process CPU time and Wi-Fi/wired bytes. Undocumented and
-                         patchy: usually today plus a day or two, with gaps. Each report
-                         says how much of the span it covers.
+                         per-process CPU time and Wi-Fi/wired bytes, and which app
+                         coreaudiod blocked sleep for. Undocumented and patchy: usually
+                         today plus a day or two, with gaps. Each report says how much
+                         of the span its CPU and network data covers.
   pmset -g custom/sched  power settings (for AC and battery) and upcoming scheduled
                          wakes. No history: these are today's values, even in a
                          report on an older session.
