@@ -2266,14 +2266,19 @@ def render_full(model, st, verbose=False):
     return "\n".join(L)
 
 
-TL_STEPS = (300, 600, 900, 1800, 3600)  # candidate cell sizes, seconds
+# candidate cell sizes, seconds: each divides an hour evenly, and half of the
+# smallest is still over the minute a wake needs to show (see timeline())
+TL_STEPS = (180, 240, 300, 360, 450, 600, 720, 900, 1200, 1800, 3600)
 TL_WIDTH = 72  # max cells per strip
+TL_LABEL = 13  # columns before the strip
 
 
 def tl_step(seconds):
-    """Smallest cell size that fits `seconds` (padded to whole hours) in TL_WIDTH cells."""
+    """Smallest cell size that fits `seconds` (padded to whole hours) in TL_WIDTH cells
+    and in the terminal."""
     span = (seconds // 3600 + 2) * 3600
-    return next((s for s in TL_STEPS if span / s <= TL_WIDTH), TL_STEPS[-1])
+    width = min(TL_WIDTH, term_width() - TL_LABEL)
+    return next((s for s in TL_STEPS if span / s <= width), TL_STEPS[-1])
 
 
 TL_ROWS = ("in use", "full wake", "dark wake", "asleep")

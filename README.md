@@ -138,9 +138,9 @@ Ended    lid opened
 Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h37m32s (100%)
 Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m23s · 5.6%/h
 
-Timeline     02    03    04    05    06    07    08    09
-  in use     ███▌                                       █████
-  full wake     ▐███████████████████████████████████████
+Timeline     02      03      04      05      06      07      08      09
+  in use     ████▌                                                    ▐██████
+  full wake      ▐████████████████████████████████████████████████████▌
   dark wake
   asleep
 
