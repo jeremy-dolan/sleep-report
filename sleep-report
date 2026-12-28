@@ -45,29 +45,23 @@ def term_width():
 
 
 def fmt_dur(s):
-    s = int(round(max(s, 0)))
-    if s < 60:
-        return f"{s}s"
-    if s < 600:
-        return f"{s // 60}m{s % 60:02d}s"
-    m = int(round(s / 60))  # nearest minute, as fmt_hm, so the two agree
-    if m < 60:
-        return f"{m}m"
+    """To the second, for durations read side by side in a line (36s, 2m04s,
+    5h55m12s): every unit after the first has two digits, so a longer string always
+    means a longer time. Used where seconds matter; everywhere else, fmt_hm."""
+    m, s = divmod(int(round(max(s, 0))), 60)
     h, m = divmod(m, 60)
-    if h < 24:
-        return f"{h}h{m:02d}m"
-    d, h = divmod(h, 24)
-    return f"{d}d{h:02d}h"
+    if h:
+        return f"{h}h{m:02d}m{s:02d}s"
+    return f"{m}m{s:02d}s" if m else f"{s}s"
 
 
 def fmt_hm(s):
-    """For right-aligned columns: whole minutes (5m, 45m), then hours and minutes
-    with hours unbounded (7h05m, 103h20m), so from a minute up a wider field always
-    means a longer span. Under a minute, seconds alone (4s), so the shortest sleeps
-    stand out."""
+    """Hours and minutes, for tables, headings and notes: <1m, 5m, 45m, 7h05m,
+    103h20m. Hours are unbounded, so from a minute up a wider field always means a
+    longer time."""
     s = int(round(max(s, 0)))
-    if s < 60:
-        return f"{s}s"
+    if 0 < s < 60:
+        return "<1m"
     h, m = divmod(int(round(s / 60)), 60)
     return f"{h}h{m:02d}m" if h else f"{m}m"
 
@@ -1130,7 +1124,7 @@ class Model:
             elif cur.began in AWAKE_BEGAN:
                 gap = first_sleep.start - cur.start
                 cur.began = (sleep_cause(first_sleep.reason) if gap < 120 else
-                             f"{cur.began} — stayed awake {fmt_dur(gap)} before sleeping")
+                             f"{cur.began} — stayed awake {fmt_hm(gap)} before sleeping")
             cur.ended = ended
             out.append(cur)
 
@@ -1511,12 +1505,12 @@ def session_note(st):
                      else "⚠ display off, never slept")
     else:
         if st.closed_awake > 600:
-            notes.append(f"⚠ awake {fmt_dur(st.closed_awake)} lid closed")
+            notes.append(f"⚠ awake {fmt_hm(st.closed_awake)} lid closed")
         if st.idle_awake >= IDLE_MIN:
-            notes.append(f"⚠ awake {fmt_dur(st.idle_awake)} display off")
+            notes.append(f"⚠ awake {fmt_hm(st.idle_awake)} display off")
     if len(st.immediate) == 1:
-        _, secs, cause = st.immediate[0]
-        notes.append(f"⚠ woke after {fmt_dur(secs)}: {cut(cause, 60)}")
+        _, _, cause = st.immediate[0]
+        notes.append(f"⚠ woke within a minute: {cut(cause, 60)}")
     elif st.immediate:
         notes.append(f"⚠ {len(st.immediate)} wakes within a minute of sleeping")
     if st.high_drain:
@@ -1811,7 +1805,7 @@ DUR_RE = re.compile(r"\d+(d|h|m|s)(\d+(h|m|s))?")
 
 
 def finding(head, body):
-    """A warning: head in capitals, but durations (1h27m) as fmt_dur writes them."""
+    """A warning: head in capitals, but durations (1h27m) as fmt_hm writes them."""
     head = " ".join(w if DUR_RE.fullmatch(w) else w.upper() for w in head.split(" "))
     return ([f"⚠  {head}"] +
             textwrap.wrap(body, term_width(), initial_indent="   ", subsequent_indent="   ") + [""])
@@ -1988,7 +1982,7 @@ def render_full(model, st, verbose=False):
     sp = st.span
     L = []
     title = "Session" if sp.is_session else "Window"
-    L.append(f"{title:<9}{fmt_t(sp.start, secs=True)} → {fmt_t(sp.end, secs=True)}  ({fmt_dur(st.dur)})")
+    L.append(f"{title:<9}{fmt_t(sp.start, secs=True)} → {fmt_t(sp.end, secs=True)}  ({fmt_hm(st.dur)})")
 
     L.append(f"{'Began':<9}{sp.began}")
     L.append(f"{'Ended':<9}{cut(sp.ended, 71)}")
@@ -1996,7 +1990,7 @@ def render_full(model, st, verbose=False):
         if up > sp.end:  # the Ended line says it
             continue
         note = restart_note(down, up)
-        off = f"off {fmt_dur(up - down)}" if down is not None and up - down >= 600 else ""
+        off = f"off {fmt_hm(up - down)}" if down is not None and up - down >= 600 else ""
         L.append(f"{'Restart':<9}{fmt_t(up)}" + "".join(f" · {x}" for x in (note, off) if x))
     if not model.lid_ok:
         L.append("         (lid data unavailable: awake-with-lid-closed can't be detected)")
@@ -2040,7 +2034,7 @@ def render_full(model, st, verbose=False):
         rows = [r for r in idle_holders(model, [(s.start, s.end) for s in segs])
                 if r[3] >= 60][:6]
         head = ("display off but never slept" if st.never_slept and st.idle_awake > st.closed_awake
-                else f"awake {fmt_dur(st.idle_awake)} with the display off")
+                else f"awake {fmt_hm(st.idle_awake)} with the display off")
         body = ("The display was off, but the Mac stayed awake. " +
                 ("Blocking idle sleep:" if rows else
                  "No power assertion in the log covers that time: check the sleep timer "
@@ -2061,7 +2055,7 @@ def render_full(model, st, verbose=False):
 
     if st.closed_awake > 600 or (st.never_slept and st.closed_awake >= st.idle_awake):
         head = ("LID CLOSED BUT NEVER SLEPT" if st.never_slept
-                else f"AWAKE {fmt_dur(st.closed_awake)} WITH THE LID CLOSED")
+                else f"AWAKE {fmt_hm(st.closed_awake)} WITH THE LID CLOSED")
         L.append(f"⚠  {head}")
         if st.display_cycles > 20:
             L.append(f"   Display cycled off→on {st.display_cycles:,}×, every ~{st.display_period:.0f}s.")
@@ -2117,7 +2111,7 @@ def render_full(model, st, verbose=False):
                  (" (never slept)" if st.asleep == 0 else ""))
     else:
         L.append(f"{'Wakes':<9}{len(st.darkwakes)} dark wake{'s' if len(st.darkwakes) > 1 else ''}, "
-                 f"{fmt_dur(sum(s.dur for s, _, _ in st.darkwakes))} in total")
+                 f"{fmt_hm(sum(s.dur for s, _, _ in st.darkwakes))} in total")
         groups = collections.OrderedDict()
         for s, cause, req in st.darkwakes:
             g = groups.setdefault(cause, [0, 0, collections.Counter(), collections.Counter()])
@@ -2136,13 +2130,13 @@ def render_full(model, st, verbose=False):
                     L.append(f"      raw: {raw}  ({c}×)")
     if st.brief:
         L.append(f"  {len(st.brief)} brief full wake{'s' if len(st.brief) > 1 else ''}, not used "
-                 f"({fmt_dur(sum(s.dur for s, _ in st.brief))} in total)")
+                 f"({fmt_hm(sum(s.dur for s, _ in st.brief))} in total)")
         for cause, n in collections.Counter(c for _, c in st.brief).most_common():
             L.append(f"    {n:>3}×  {cut(cause, 70)}")
     if st.immediate:
         L.append("  ⚠ woke within a minute of sleeping")
         for t, secs, cause in st.immediate:
-            L.append(f"    {fmt_t(t, day=False)}  {fmt_hm(secs):>6}  {cut(cause, 61)}")
+            L.append(f"    {fmt_t(t, day=False)}  {fmt_dur(secs):>6}  {cut(cause, 61)}")
     if st.cancelled:
         L.append("  ⚠ input cancelled sleep (display off, then straight back on, no sleep)")
         for t, product, kind in st.cancelled:
@@ -2473,7 +2467,7 @@ def render_list(model, sessions, short=False):
     for down, up in model.restarts:
         bits = [restart_note(down, up)]
         if down is not None and up - down >= 600:
-            bits.append(f"off {fmt_dur(up - down)}")
+            bits.append(f"off {fmt_hm(up - down)}")
         lines.append((up, f"   {lt(up).strftime('%m/%d %H:%M'):<12}↻ started up" +
                       "".join(f" · {b}" for b in bits if b)))
     lines.sort()
