@@ -65,8 +65,8 @@ Session  Sat 03/14 23:16:30 → Sun 03/15 08:33:01  (9h17m)
 Began    sleep command (pid 614)
 Ended    lid opened
 
-Time     asleep 8h22m (90%) · dark wakes 53m (10%) · awake 1m23s (0%)
-Battery  on AC at 100%, then battery from 07:25: 100% → 99% over 1h08m · 0.9%/h
+Time     asleep 8h21m50s (90%) · dark wakes 53m18s (10%) · awake 1m23s (0%)
+Battery  on AC at 100%, then battery from 07:25: 100% → 99% over 1h07m42s · 0.9%/h
 
 Timeline     23    00    01    02    03    04    05    06    07    08
   in use     ██                                                       ███
@@ -82,8 +82,8 @@ Wakes    34 dark wakes, 53m in total
   cause                                          n    time  requested by (top)
   Power Nap maintenance                         17     44m  imageplaygroundd, powerd
   scheduled timer                               16      9m  intelligenceflow, biome
-  USB plugged in or unplugged                    1      6s  — (hardware)
-  1 brief full wake, not used (1m23s in total)
+  USB plugged in or unplugged                    1     <1m  — (hardware)
+  1 brief full wake, not used (1m in total)
       1×  HID input from "Dell Presence Sensor U3224KZ"
 
 Background work during dark wakes (from power assertions)
@@ -95,7 +95,7 @@ Background work during dark wakes (from power assertions)
   messages.message-processing.Spotlight.Slow.Phase-2                4      4m
   AddressBook.ScheduledSync                                         9      4m
   proactive.PersonalizationPortrait.DailyMetricsLogging             1      1m
-  siri.bg_system_task.daily-speech-maintenance-ranking              1     46s
+  siri.bg_system_task.daily-speech-maintenance-ranking              1     <1m
 
 CPU time (powerlog covers 98%)         Network (Wi-Fi + wired)
   process                      total     process                           in      out
@@ -104,9 +104,9 @@ CPU time (powerlog covers 98%)         Network (Wi-Fi + wired)
   Firefox                         3m     geod                         10.5 MB   3.5 MB
   photolibraryd                   2m     datausage.dns.multicast       3.9 MB   1.1 MB
   kernel_task                     2m     Google Drive                  1.4 MB   1.2 MB
-  airportd                       53s     homed                         1.9 MB    92 KB
-  speechmaintenanced             45s     Dropbox                       607 KB   1.0 MB
-  contactsd                      28s     apsd                          178 KB   111 KB
+  airportd                       <1m     homed                         1.9 MB    92 KB
+  speechmaintenanced             <1m     Dropbox                       607 KB   1.0 MB
+  contactsd                      <1m     apsd                          178 KB   111 KB
 
 Scheduled wakes
   fired in span:    11× intelligenceflow.toolbox.update.fastpass
@@ -135,8 +135,8 @@ Ended    lid opened
    Each time: HID input from "USB Receiver" (2,328×) → counted as user activity
    → WindowServer held a sleep block (DMGrace) that also stops lid-close sleep → repeat.
 
-Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h38m (100%)
-Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m · 5.6%/h
+Time     asleep 10s (0%) · dark wakes 0s (0%) · awake, lid closed 6h37m32s (100%)
+Battery  on AC at 80%, then battery from 07:02: 80% → 68% over 2h08m23s · 5.6%/h
 
 Timeline     02    03    04    05    06    07    08    09
   in use     ███▌                                       █████
@@ -186,7 +186,7 @@ Session  Tue 03/10 00:31:51 → Tue 03/10 09:25:54  (8h54m)
 Began    sleep command (pid 612)
 Ended    keyboard, mouse or trackpad (device not recorded)
 
-Time     asleep 5h01m (56%) · dark wakes 3h53m (44%)
+Time     asleep 5h01m17s (56%) · dark wakes 3h52m46s (44%)
 Battery  on AC (100%)
 
 Timeline     00    01    02    03    04    05    06    07    08    09
@@ -310,11 +310,11 @@ the example).
 
 Blockers     3 others right now · closing the lid overrides those that block idle sleep
   process     kind                 held  releases
-  caffeinate  blocks ALL sleep       0s  in 20s
+  caffeinate  blocks ALL sleep       0m  in 20s
       caffeinate command-line tool
   coreaudiod  blocks idle sleep   6h00m  —
       audio → U3224KB/A (for firefox)
-  sharingd    blocks idle sleep     16s  —
+  sharingd    blocks idle sleep     <1m  —
       Handoff
 
 Not counted  recent input from "Matias Wired Keyboard" and the display being on: these block
