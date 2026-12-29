@@ -660,6 +660,10 @@ def build_segments(pm, lid_rows):
 
 def is_user(seg):
     if seg.state in ("AWAKE_OPEN", "AWAKE_UNK", "AWAKE_DESK"):
+        # awake right now: someone is running this report, and the short-wake rules
+        # below can't judge a wake that isn't over yet
+        if seg.end >= NOW:
+            return True
         if seg.reason.startswith("Notification") and seg.dur < 120:
             return False
         # lid closed at a desk: a display's presence sensor (or a bumped mouse)
